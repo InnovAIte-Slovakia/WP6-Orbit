@@ -1,0 +1,29 @@
+{{- if .Values.ingress.enabled }}
+{{/*
+Istio VirtualService for the frontend (port 38081).
+All API/SSE/WebSocket traffic is handled by the nginx reverse proxy inside the
+frontend pod — the VirtualService only routes to the frontend service.
+
+This cluster uses Istio (istio-system/istio-gw) for external ingress.
+*/}}
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: {{ include "orbit.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orbit.labels" . | nindent 4 }}
+spec:
+  gateways:
+    - {{ .Values.ingress.gateway | default "istio-system/istio-gw" | quote }}
+  hosts:
+    - {{ .Values.ingress.host | quote }}
+  http:
+    - route:
+        - destination:
+            host: {{ include "orbit.frontendServiceName" . }}.{{ .Release.Namespace }}.svc.cluster.local
+            port:
+              number: {{ .Values.frontend.service.port }}
+      # LLM calls / SSE streams can take several minutes
+      timeout: 900s
+{{- end }}

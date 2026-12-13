@@ -1,0 +1,254 @@
+// ── App component – Space-Dark Toolbar ───────────────────────────────────────
+
+// ── Toolbar Logo ──────────────────────────────────────────────────────────────
+.toolbar-logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  color: inherit;
+  font-weight: 800;
+  font-size: 18px;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  position: relative;
+
+  // Jupiter ring SVG icon wrapper
+  .orbit-icon-wrap {
+    position: relative;
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  // Animated orbital ring around the satellite icon
+  .orbit-ring {
+    position: absolute;
+    inset: -4px;
+    border-radius: 50%;
+    border: 1.5px solid transparent;
+    border-top-color: var(--ring-amber, #e8a83a);
+    border-right-color: rgba(232, 168, 58, 0.4);
+    border-bottom-color: transparent;
+    border-left-color: rgba(232, 168, 58, 0.2);
+    animation: logo-ring-spin 4s linear infinite;
+    filter: drop-shadow(0 0 4px rgba(232, 168, 58, 0.6));
+  }
+
+  .orbit-ring-2 {
+    position: absolute;
+    inset: -8px;
+    border-radius: 50%;
+    border: 1px solid transparent;
+    border-top-color: transparent;
+    border-right-color: transparent;
+    border-bottom-color: rgba(200, 146, 42, 0.3);
+    border-left-color: rgba(200, 146, 42, 0.15);
+    animation: logo-ring-spin 7s linear infinite reverse;
+  }
+
+  mat-icon {
+    font-size: 20px;
+    height: 20px;
+    width: 20px;
+    color: var(--ring-warm, #f0c060) !important;
+    filter: drop-shadow(0 0 6px rgba(240, 192, 96, 0.7));
+    z-index: 1;
+  }
+
+  .logo-text {
+    background: linear-gradient(
+      135deg,
+      var(--ring-warm, #f0c060) 0%,
+      var(--ring-amber, #e8a83a) 40%,
+      var(--nebula-purple, #9d5cf0) 100%
+    );
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+    filter: drop-shadow(0 0 8px rgba(232, 168, 58, 0.3));
+  }
+}
+
+@keyframes logo-ring-spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+// ── Navigation Links ──────────────────────────────────────────────────────────
+.toolbar-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 24px;
+}
+
+.nav-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  text-decoration: none;
+  color: rgba(232, 234, 246, 0.65) !important;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.3px;
+  transition: background 0.2s, color 0.2s, box-shadow 0.2s;
+  border: 1px solid transparent;
+
+  mat-icon {
+    font-size: 17px;
+    height: 17px;
+    width: 17px;
+    color: inherit !important;
+  }
+
+  &:hover {
+    background: rgba(124, 58, 237, 0.12);
+    color: var(--text-primary, #e8eaf6) !important;
+    border-color: rgba(124, 58, 237, 0.25);
+  }
+
+  &.active {
+    background: rgba(200, 146, 42, 0.12);
+    color: var(--ring-amber, #e8a83a) !important;
+    border-color: rgba(200, 146, 42, 0.3);
+    box-shadow: 0 0 12px rgba(200, 146, 42, 0.15);
+
+    mat-icon {
+      color: var(--ring-amber, #e8a83a) !important;
+    }
+  }
+}
+
+// ── Queries dropdown button ───────────────────────────────────────────────────
+.nav-link-queries {
+  background: none;
+  border: 1px solid transparent;
+  cursor: pointer;
+  font-family: inherit;
+
+  .dropdown-arrow {
+    font-size: 18px;
+    height: 18px;
+    width: 18px;
+    margin-left: -2px;
+    opacity: 0.7;
+    transition: transform 0.2s;
+  }
+
+  &[aria-expanded="true"] .dropdown-arrow {
+    transform: rotate(180deg);
+  }
+}
+
+// ── LLM nav link badge ────────────────────────────────────────────────────────
+.nav-link-llm {
+  position: relative;
+}
+
+.nav-llm-icon-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nav-llm-badge {
+  position: absolute;
+  top: -6px;
+  right: -8px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
+}
+
+// Purple badge: tasks running/pending
+.nav-llm-badge-pending {
+  background: var(--nebula-purple, #9d5cf0);
+  box-shadow: 0 0 8px rgba(157, 92, 240, 0.7);
+  animation: badge-pulse-purple 1.5s ease-in-out infinite;
+}
+
+@keyframes badge-pulse-purple {
+  0%, 100% { box-shadow: 0 0 8px rgba(157, 92, 240, 0.7); }
+  50% { box-shadow: 0 0 16px rgba(157, 92, 240, 1); }
+}
+
+// Green badge: tasks completed, not yet read
+.nav-llm-badge-done {
+  background: var(--status-up, #22c55e);
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.7);
+  animation: badge-pulse-green 2s ease-in-out infinite;
+}
+
+@keyframes badge-pulse-green {
+  0%, 100% { box-shadow: 0 0 8px rgba(34, 197, 94, 0.7); }
+  50% { box-shadow: 0 0 16px rgba(34, 197, 94, 1); }
+}
+
+// ── Version badge ─────────────────────────────────────────────────────────────
+.version-badge {
+  font-size: 10px;
+  opacity: 0.4;
+  letter-spacing: 0.5px;
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  color: var(--ring-gold, #c8922a) !important;
+}
+
+// ── User dropdown button (toolbar trigger) ───────────────────────────────────
+.nav-link-user {
+  border-color: rgba(34, 197, 94, 0.25) !important;
+  color: rgba(34, 197, 94, 0.85) !important;
+
+  mat-icon {
+    color: inherit !important;
+  }
+
+  &:hover {
+    background: rgba(34, 197, 94, 0.1) !important;
+    border-color: rgba(34, 197, 94, 0.45) !important;
+    color: rgba(34, 197, 94, 1) !important;
+  }
+}
+
+.auth-username-text {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// ── User menu panel ───────────────────────────────────────────────────────────
+.user-menu-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(232, 234, 246, 0.5);
+  letter-spacing: 0.3px;
+  cursor: default;
+  user-select: none;
+
+  mat-icon {
+    font-size: 18px;
+    height: 18px;
+    width: 18px;
+    color: rgba(34, 197, 94, 0.7);
+  }
+}
+
+

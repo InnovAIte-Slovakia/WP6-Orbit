@@ -1,0 +1,23 @@
+{
+  "/api": {
+    "target": "http://localhost:38080",
+    "secure": false,
+    "changeOrigin": true,
+    "logLevel": "info",
+    "pathRewrite": {
+      "^/api": "/orbit/api"
+    },
+    "headers": {
+      "Connection": "keep-alive"
+    }
+  },
+  "/ws": {
+    "target": "http://localhost:38080",
+    "secure": false,
+    "changeOrigin": true,
+    "ws": true,
+    "pathRewrite": {
+      "^/ws": "/orbit/ws"
+    }
+  }
+}

@@ -1,0 +1,291 @@
+{{/*
+Frontend — Angular SPA served by Nginx
+Nginx config is mounted from a ConfigMap so it can be overridden per environment
+without rebuilding the imageestr. Backend service name is templated so the
+reverse-proxy target matches the in-cluster Service.
+*/}}
+{{- define "orbit.nginxConfig" -}}
+worker_processes auto;
+error_log /var/log/nginx/error.log warn;
+pid /var/run/nginx.pid;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+
+    log_format main '$remote_addr - $remote_user [$time_local] "$request" '
+                    '$status $body_bytes_sent "$http_referer" '
+                    '"$http_user_agent" "$http_x_forwarded_for"';
+
+    access_log /var/log/nginx/access.log main;
+
+    sendfile on;
+    tcp_nopush on;
+    tcp_nodelay on;
+    keepalive_timeout 65;
+    types_hash_max_size 2048;
+    client_max_body_size 50M;
+
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_comp_level 6;
+    gzip_types text/plain text/css text/xml text/javascript
+               application/json application/javascript application/xml+rss
+               application/rss+xml font/truetype font/opentype
+               application/vnd.ms-fontobject image/svg+xml;
+
+    server {
+        listen {{ .Values.frontend.service.port }};
+        server_name localhost;
+        root /usr/share/nginx/html;
+        index index.html;
+
+        # Security headers
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-XSS-Protection "1; mode=block" always;
+
+        # Swagger UI – proxy to backend (must come before generic /api/ block)
+        location ~ ^/(swagger-ui|v3/api-docs) {
+            proxy_pass http://{{ include "orbit.backendServiceName" . }}:{{ .Values.backend.service.port }}/orbit$request_uri;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+        }
+
+        # Proxy only actual SSE endpoints without buffering. Regular agents and
+        # incident-search REST responses must use the buffered /api/ location;
+        # streaming every /api/agents response can truncate JSON at the external
+        # HTTP/2 gateway (ERR_HTTP2_PROTOCOL_ERROR in the management UI).
+        location ~ ^/api/(monitoring/.*/stream|agents/executions/stream|incident-search/.*/stream) {
+            proxy_pass http://{{ include "orbit.backendServiceName" . }}:{{ .Values.backend.service.port }}/orbit$request_uri;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header Connection "";
+
+            # SSE requires no buffering
+            proxy_buffering off;
+            proxy_cache off;
+            # 10 min – incident search LLM calls can be slow
+            proxy_read_timeout 600s;
+            proxy_send_timeout 600s;
+
+            # Required for SSE content type
+            add_header Cache-Control "no-cache";
+            add_header X-Accel-Buffering "no";
+        }
+
+        # Proxy REST API requests to backend
+        location /api/ {
+            proxy_pass http://{{ include "orbit.backendServiceName" . }}:{{ .Values.backend.service.port }}/orbit/api/;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_pass_request_headers on;
+
+            # Timeouts for long-running requests (LLM calls, e.g. the flow editor
+            # Verifier/Judgement test buttons). 900s = 15 min, matching the Istio
+            # VirtualService timeout and the frontend rxjs timeout(900_000).
+            proxy_connect_timeout 300s;
+            proxy_send_timeout 900s;
+            proxy_read_timeout 900s;
+        }
+
+        # Proxy WebSocket connections to backend
+        location /ws/ {
+            proxy_pass http://{{ include "orbit.backendServiceName" . }}:{{ .Values.backend.service.port }}/orbit/ws/;
+            proxy_http_version 1.1;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection "upgrade";
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_read_timeout 3600s;
+            proxy_send_timeout 3600s;
+        }
+
+        # Angular routing - serve index.html for all routes
+        location / {
+            try_files $uri $uri/ /index.html;
+        }
+
+        # Cache static assets for 1 year
+        location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot)$ {
+            expires 1y;
+            add_header Cache-Control "public, immutable";
+        }
+
+        # Health check endpoint (used by K8s probes)
+        location /health {
+            access_log off;
+            return 200 "healthy\n";
+            add_header Content-Type text/plain;
+        }
+
+        # Block access to hidden files
+        location ~ /\. {
+            deny all;
+            access_log off;
+            log_not_found off;
+        }
+    }
+}
+{{- end -}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "orbit.frontendConfigName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orbit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: frontend
+data:
+  nginx.conf: |
+{{ include "orbit.nginxConfig" . | indent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "orbit.frontendServiceName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orbit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: frontend
+spec:
+  type: {{ .Values.frontend.service.type }}
+  ports:
+    - name: http
+      port: {{ .Values.frontend.service.port }}
+      targetPort: http
+      protocol: TCP
+  selector:
+    {{- include "orbit.frontendSelectorLabels" . | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "orbit.fullname" . }}-frontend
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orbit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: frontend
+spec:
+  replicas: {{ .Values.frontend.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "orbit.frontendSelectorLabels" . | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        {{- include "orbit.frontendSelectorLabels" . | nindent 8 }}
+      annotations:
+        # Force pod restart when the nginx ConfigMap changes
+        checksum/config: {{ include "orbit.nginxConfig" . | sha256sum }}
+        {{- with .Values.frontend.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "orbit.serviceAccountName" . }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.frontend.podSecurityContext | nindent 8 }}
+      # Wait for backend to be reachable before starting
+      initContainers:
+        - name: wait-for-backend
+          image: {{ include "orbit.image" (dict "registry" .Values.global.initImage.registry "repo" .Values.global.initImage.repository "tag" .Values.global.initImage.tag) }}
+          command:
+            - sh
+            - -c
+            - |
+              until nc -z {{ include "orbit.backendServiceName" . }} {{ .Values.backend.service.port }}; do
+                echo "Waiting for backend at {{ include "orbit.backendServiceName" . }}:{{ .Values.backend.service.port }}..."
+                sleep 5
+              done
+              echo "Backend is reachable."
+      containers:
+        - name: frontend
+          image: {{ include "orbit.image" (dict "registry" .Values.global.imageRegistry "repo" .Values.frontend.image.repository "tag" .Values.frontend.image.tag) }}
+          imagePullPolicy: {{ .Values.frontend.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.frontend.containerSecurityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.frontend.service.port }}
+              protocol: TCP
+          env:
+            {{- if .Values.keycloak.enabled }}
+            # Keycloak public URL — the entrypoint script writes this into
+            # /usr/share/nginx/html/env.js (window.__env.KEYCLOAK_URL) so the
+            # Angular SPA can reach the token/userinfo/logout endpoints.
+            - name: KEYCLOAK_URL
+              value: {{ .Values.keycloak.serverUrl | quote }}
+            {{- end }}
+          volumeMounts:
+            - name: nginx-config
+              mountPath: /etc/nginx/nginx.conf
+              subPath: nginx.conf
+              readOnly: true
+            - name: nginx-cache
+              mountPath: /var/cache/nginx
+            - name: nginx-run
+              mountPath: /var/run
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: {{ .Values.frontend.livenessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.frontend.livenessProbe.periodSeconds }}
+            timeoutSeconds: {{ .Values.frontend.livenessProbe.timeoutSeconds }}
+            failureThreshold: {{ .Values.frontend.livenessProbe.failureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: {{ .Values.frontend.readinessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.frontend.readinessProbe.periodSeconds }}
+            timeoutSeconds: {{ .Values.frontend.readinessProbe.timeoutSeconds }}
+            failureThreshold: {{ .Values.frontend.readinessProbe.failureThreshold }}
+          resources:
+            {{- toYaml .Values.frontend.resources | nindent 12 }}
+      volumes:
+        - name: nginx-config
+          configMap:
+            name: {{ include "orbit.frontendConfigName" . }}
+        - name: nginx-cache
+          emptyDir: {}
+        - name: nginx-run
+          emptyDir: {}
+      {{- with .Values.frontend.nodeName }}
+      nodeSelector:
+        kubernetes.io/hostname: {{ . }}
+      {{- end }}
+      {{- with .Values.frontend.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.frontend.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

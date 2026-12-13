@@ -1,0 +1,31 @@
+{{/*
+Cilium NetworkPolicy — egress to the Kubernetes API server, required by the
+configmap agent persistence mode (the backend reads/writes the
+orbit-agents-runtime ConfigMap through the in-cluster API).
+
+Clusters running Cilium with default-deny egress must allow API access
+explicitly. The built-in `kube-apiserver` entity matches the API server's
+addresses without hardcoding IPs.
+
+Rendered ONLY when both:
+  - agentsPersistenceMode == configmap   (the feature needs API access)
+  - backend.ciliumNetworkPolicy.enabled  (the cluster runs Cilium with the CNP CRD —
+    rendering a Cilium CRD on a cluster without Cilium would break the whole
+    ArgoCD sync)
+*/}}
+{{- if and (eq .Values.backend.config.agentsPersistenceMode "configmap") .Values.backend.ciliumNetworkPolicy.enabled }}
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ include "orbit.fullname" . }}-agents-kubeapi
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orbit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backend
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "orbit.backendSelectorLabels" . | nindent 6 }}
+  egress:
+    - toEntities: ["kube-apiserver"]
+{{- end }}

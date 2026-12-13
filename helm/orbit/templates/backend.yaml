@@ -1,0 +1,445 @@
+{{/*
+Backend — Spring Boot Java 17 Deployment + Service + ConfigMap
+*/}}
+{{- if and .Values.backend.metrics.enabled (eq (int .Values.backend.metrics.port) (int .Values.backend.config.serverPort)) }}
+{{- fail "backend.metrics.port must differ from backend.config.serverPort: metrics require a dedicated listener" }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "orbit.backendConfigName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orbit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backend
+data:
+  SERVER_PORT: {{ .Values.backend.config.serverPort | quote }}
+  SERVER_SERVLET_CONTEXT_PATH: {{ .Values.backend.config.serverContextPath | quote }}
+  MANAGEMENT_SERVER_PORT: {{ ternary .Values.backend.metrics.port -1 .Values.backend.metrics.enabled | quote }}
+  MANAGEMENT_ENDPOINTS_WEB_BASE_PATH: {{ trimSuffix "/prometheus" .Values.backend.metrics.path | default "/" | quote }}
+  # LLM
+  LLM_API_URL: {{ .Values.backend.config.llmApiUrl | quote }}
+  LLM_API_MODEL: {{ .Values.backend.config.llmApiModel | quote }}
+  LLM_API_MODELS: {{ .Values.backend.config.llmApiModels | quote }}
+  LLM_API_TIMEOUT: {{ .Values.backend.config.llmApiTimeout | quote }}
+  LLM_API_MODEL_TIMEOUTS: {{ .Values.backend.config.llmApiModelTimeouts | default "" | quote }}
+  LLM_API_MAX_TIMEOUT_RETRIES: {{ .Values.backend.config.llmApiMaxTimeoutRetries | default "1" | quote }}
+  # Monitoring data sources (URLs — non-secret; credentials come from the secret)
+  PROMETHEUS_URL: {{ .Values.backend.config.prometheusUrl | quote }}
+  PROMETHEUS_POLL_INTERVAL_SECONDS: {{ .Values.backend.config.prometheusPollIntervalSeconds | quote }}
+  PROMETHEUS_INFRA_URL: {{ .Values.backend.config.prometheusInfraUrl | quote }}
+  PROMETHEUS_INFRA_POLL_INTERVAL_SECONDS: {{ .Values.backend.config.prometheusInfraPollIntervalSeconds | quote }}
+  LOKI_URL: {{ .Values.backend.config.lokiUrl | quote }}
+  LOKI_PUSH_PATH: {{ .Values.backend.config.lokiPushPath | quote }}
+  LOKI_POLL_INTERVAL_SECONDS: {{ .Values.backend.config.lokiPollIntervalSeconds | quote }}
+  LOKI_ORBIT_AGENT_POLL_INTERVAL_SECONDS: {{ .Values.backend.config.lokiOrbitAgentPollIntervalSeconds | quote }}
+  LOKI_LIVE_STREAM_POLL_INTERVAL_SECONDS: {{ .Values.backend.config.lokiLiveStreamPollIntervalSeconds | quote }}
+  TEMPO_URL: {{ .Values.backend.config.tempoUrl | quote }}
+  TEMPO_GRAFANA_PROXY_PATH: {{ .Values.backend.config.tempoGrafanaProxyPath | quote }}
+  TEMPO_API_PATH_TAGS: {{ .Values.backend.config.tempoApiPathTags | quote }}
+  TEMPO_API_PATH_V2_TAGS: {{ .Values.backend.config.tempoApiPathV2Tags | quote }}
+  TEMPO_API_PATH_TAG_VALUES: {{ .Values.backend.config.tempoApiPathTagValues | quote }}
+  TEMPO_API_PATH_V2_TAG_VALUES: {{ .Values.backend.config.tempoApiPathV2TagValues | quote }}
+  TEMPO_API_PATH_V2_SPANS: {{ .Values.backend.config.tempoApiPathV2Spans | quote }}
+  TEMPO_POLL_INTERVAL_SECONDS: {{ .Values.backend.config.tempoPollIntervalSeconds | quote }}
+  GRAFANA_URL: {{ .Values.backend.config.grafanaUrl | quote }}
+  TEMPO_DATASOURCE_UID: {{ .Values.backend.config.tempoDatasourceUid | quote }}
+  OPENSEARCH_URL: {{ .Values.backend.config.opensearchUrl | quote }}
+  OPENSEARCH_DEFAULT_INDEX: {{ .Values.backend.config.opensearchDefaultIndex | quote }}
+  OPENSEARCH_MAX_HITS: {{ .Values.backend.config.opensearchMaxHits | quote }}
+  OPENSEARCH_POLL_INTERVAL_SECONDS: {{ .Values.backend.config.opensearchPollIntervalSeconds | quote }}
+  # Orbit database (own, Flyway-managed; access tokens). Credentials come from the Secret below.
+  {{- if and .Values.backend.config.dbEnabled (not .Values.backend.config.dbHost) }}
+  {{- fail "backend.config.dbEnabled is true but backend.config.dbHost is empty - set the PostgreSQL host" }}
+  {{- end }}
+  DB_ENABLED: {{ .Values.backend.config.dbEnabled | quote }}
+  DB_HOST: {{ .Values.backend.config.dbHost | quote }}
+  DB_PORT: {{ .Values.backend.config.dbPort | quote }}
+  DB_NAME: {{ .Values.backend.config.dbName | quote }}
+  DB_SCHEMA: {{ .Values.backend.config.dbSchema | quote }}
+  DB_CREATE_SCHEMA: {{ .Values.backend.config.dbCreateSchema | quote }}
+  DB_POOL_SIZE: {{ .Values.backend.config.dbPoolSize | quote }}
+  DB_SSL_MODE: {{ .Values.backend.config.dbSslMode | quote }}
+  # Orbit logs database (external, read-only)
+  DB_ORBIT_LOGS_HOST: {{ .Values.backend.config.dbOrbitLogsHost | quote }}
+  DB_ORBIT_LOGS_PORT: {{ .Values.backend.config.dbOrbitLogsPort | quote }}
+  DB_ORBIT_LOGS_NAME: {{ .Values.backend.config.dbOrbitLogsName | quote }}
+  DB_ORBIT_LOGS_POOL_SIZE: {{ .Values.backend.config.dbOrbitLogsPoolSize | quote }}
+  DB_ORBIT_LOGS_SSL_MODE: {{ .Values.backend.config.dbOrbitLogsSslMode | quote }}
+  # Orbit-agent identity
+  # $version is the single source of truth: "bl-<backend tag>_ui-<frontend tag>".
+  # Both image tags are already mandatory deploy inputs — no separate version field needed.
+  {{- $version := printf "bl-%s_ui-%s" .Values.backend.image.tag .Values.backend.config.frontendImageTag }}
+  ORBIT_PROJECT: {{ .Values.backend.config.orbitProject | quote }}
+  ORBIT_ENVIRONMENT: {{ .Values.backend.config.orbitEnvironment | quote }}
+  ORBIT_VERSION: {{ $version | quote }}
+  ORBIT_SECURITY_CORS_ALLOWED_ORIGINS: {{ .Values.backend.config.corsAllowedOrigins | default "" | quote }}
+  FRONTEND_IMAGE_TAG: {{ .Values.backend.config.frontendImageTag | quote }}
+  # ── Observability – Ashlin Telemetry Standards ──────────────────────────────
+  # Native OTel env vars (read directly by the OTel SDK auto-configuration).
+  # Same pattern as knowledge-librarian / knowledge-extractor.
+  # service_name must be the component name (never a bare container name) and
+  # service_namespace the logical application, per TELEMETRY_STANDARDS.md.
+  OTEL_SERVICE_NAME: {{ .Values.backend.config.otelTelemetryServiceName | quote }}
+  OTEL_SERVICE_NAMESPACE: {{ .Values.backend.config.otelTelemetryServiceNamespace | quote }}
+  ORBIT_TELEMETRY_NAMESPACE: {{ .Values.backend.config.otelTelemetryServiceNamespace | quote }}
+  OTEL_SERVICE_VERSION: {{ $version | quote }}
+  OTEL_ENVIRONMENT: {{ .Values.backend.config.otelTelemetryEnvironment | quote }}
+  OTEL_EXPORTER_OTLP_ENDPOINT: {{ .Values.backend.config.otelTelemetryTempoEndpoint | quote }}
+  OTEL_TRACES_SAMPLER_ARG: {{ .Values.backend.config.otelTelemetrySampleRatio | quote }}
+  OTEL_METRICS_EXPORTER: "none"
+  OTEL_LOGS_EXPORTER: "none"
+  # Orbit-specific telemetry identity (used for Loki stream labels + Prometheus tags)
+  ORBIT_TELEMETRY_PROJECT: {{ .Values.backend.config.orbitProject | quote }}
+  ORBIT_TELEMETRY_ENVIRONMENT: {{ .Values.backend.config.otelTelemetryEnvironment | quote }}
+  # Agent config persistence mode (git | runtime-persistence | configmap)
+  AGENTS_PERSISTENCE_MODE: {{ .Values.backend.config.agentsPersistenceMode | quote }}
+  AGENTS_RUNTIME_PERSISTENCE_PATH: {{ .Values.backend.config.agentsRuntimePersistencePath | quote }}
+  # ConfigMap name used in configmap persistence mode — must match the Role in agents-runtime-rbac.yaml
+  AGENTS_RUNTIME_CONFIGMAP_NAME: {{ .Values.backend.config.agentsRuntimeConfigMapName | quote }}
+  {{- if .Values.keycloak.enabled }}
+  # ── Personal access tokens (stored in the Orbit database, see DB_* above) ──
+  ACCESS_TOKENS_ENABLED: {{ .Values.accessTokens.enabled | quote }}
+  ACCESS_TOKENS_MAX_LIFETIME_DAYS: {{ .Values.accessTokens.maxLifetimeDays | quote }}
+  ACCESS_TOKENS_DEFAULT_LIFETIME_DAYS: {{ .Values.accessTokens.defaultLifetimeDays | quote }}
+  ACCESS_TOKENS_MAX_PER_USER: {{ .Values.accessTokens.maxPerUser | quote }}
+  ACCESS_TOKENS_UNLIMITED_LIFETIME_ALLOWED: {{ .Values.accessTokens.unlimitedLifetimeAllowed | quote }}
+  ACCESS_TOKENS_USAGE_AUDIT_ENABLED: {{ .Values.accessTokens.usageAudit.enabled | quote }}
+  ACCESS_TOKENS_USAGE_AUDIT_RETENTION_DAYS: {{ .Values.accessTokens.usageAudit.retentionDays | quote }}
+  # ── Keycloak OAuth2 – JWT validation ─────────────────────────────────────────
+  KEYCLOAK_ISSUER_URI: "{{ .Values.keycloak.serverUrl }}/realms/{{ .Values.keycloak.realm }}"
+  KEYCLOAK_JWK_SET_URI: "{{ .Values.keycloak.serverUrl }}/realms/{{ .Values.keycloak.realm }}/protocol/openid-connect/certs"
+  # ── Keycloak Admin API – service-account client credentials grant ────────────
+  # The backend calls the Admin REST API scoped to the app realm using the
+  # orbit-backend service-account client (client_secret in Secret).
+  KEYCLOAK_ADMIN_SERVER_URL: {{ .Values.keycloak.serverUrl | quote }}
+  KEYCLOAK_ADMIN_REALM: {{ .Values.keycloak.realm | quote }}
+  KEYCLOAK_ADMIN_CLIENT_ID: {{ .Values.keycloak.adminClientId | quote }}
+  {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "orbit.backendServiceName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orbit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backend
+spec:
+  type: {{ .Values.backend.service.type }}
+  ports:
+    - name: http
+      port: {{ .Values.backend.service.port }}
+      targetPort: http
+      protocol: TCP
+  selector:
+    {{- include "orbit.backendSelectorLabels" . | nindent 4 }}
+---
+{{- if and .Values.backend.runtimePersistence.enabled (not .Values.backend.runtimePersistence.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "orbit.fullname" . }}-runtime-data
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    # Runtime UI state must survive accidental prune-enabled manual syncs.
+    argocd.argoproj.io/sync-options: Prune=false
+  labels:
+    {{- include "orbit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backend
+spec:
+  accessModes:
+    - {{ .Values.backend.runtimePersistence.accessMode }}
+  resources:
+    requests:
+      storage: {{ .Values.backend.runtimePersistence.size }}
+  {{- if .Values.backend.runtimePersistence.storageClass }}
+  storageClassName: {{ .Values.backend.runtimePersistence.storageClass }}
+  {{- end }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "orbit.fullname" . }}-backend
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orbit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backend
+spec:
+  replicas: {{ .Values.backend.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "orbit.backendSelectorLabels" . | nindent 6 }}
+  strategy:
+    type: {{ .Values.backend.strategy.type }}
+    {{- if eq .Values.backend.strategy.type "RollingUpdate" }}
+    rollingUpdate:
+      maxSurge: {{ .Values.backend.strategy.rollingUpdate.maxSurge }}
+      maxUnavailable: {{ .Values.backend.strategy.rollingUpdate.maxUnavailable }}
+    {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "orbit.backendSelectorLabels" . | nindent 8 }}
+      annotations:
+        # Force pod restart when ConfigMap changes
+        checksum/config: {{ toYaml (dict "config" .Values.backend.config "metrics" .Values.backend.metrics "accessTokens" .Values.accessTokens) | sha256sum }}
+        # Force pod restart when agents.yml changes in git
+        checksum/agents: {{ .Files.Get "config/agents.yml" | sha256sum }}
+        {{- if .Values.backend.metrics.enabled }}
+        # Scrape contract derives from the same values as Spring Boot and the named port.
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ .Values.backend.metrics.port | quote }}
+        prometheus.io/path: {{ .Values.backend.metrics.path | quote }}
+        {{- end }}
+        {{- with (omit .Values.backend.podAnnotations "prometheus.io/scrape" "prometheus.io/port" "prometheus.io/path") }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "orbit.serviceAccountName" . }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.backend.podSecurityContext | nindent 8 }}
+      initContainers:
+        # Seed the UI-owned runtime file /data/orbit/runtime-agents.yml on first boot.
+        # /config/agents.yml is served read-only from the agents-seed ConfigMap (git source).
+        # Behaviour depends on AGENTS_PERSISTENCE_MODE:
+        #   git                 — nothing to copy; /config/agents.yml IS the ConfigMap (read-only).
+        #   runtime-persistence — seed /data/orbit/runtime-agents.yml only when it does not
+        #                         exist (first boot); preserve UI edits on subsequent starts.
+        - name: seed-agents-config
+          image: {{ include "orbit.image" (dict "registry" .Values.global.initImage.registry "repo" .Values.global.initImage.repository "tag" .Values.global.initImage.tag) }}
+          env:
+            - name: AGENTS_PERSISTENCE_MODE
+              value: {{ .Values.backend.config.agentsPersistenceMode | quote }}
+          command:
+            - sh
+            - -c
+            - |
+              if [ "$AGENTS_PERSISTENCE_MODE" = "runtime-persistence" ]; then
+                # One-time migration from the former runtime ConfigMap. Prefer
+                # the live UI-owned data over the git seed when the PVC is empty.
+                MIGRATION_V2_MARKER="/data/orbit/.migration-v2-configmap-to-pvc"
+                if [ ! -f "$MIGRATION_V2_MARKER" ] && [ -f /migration/runtime-agents.yml ]; then
+                  echo "Migration v2: copying runtime agent config from ConfigMap to PVC..."
+                  mkdir -p /data/orbit
+                  cp /migration/runtime-agents.yml /data/orbit/runtime-agents.yml
+                  touch "$MIGRATION_V2_MARKER"
+                  echo "Migration v2: ConfigMap data copied and marker written."
+                elif [ ! -f /data/orbit/runtime-agents.yml ]; then
+                  echo "First boot: seeding /data/orbit/runtime-agents.yml from ConfigMap..."
+                  mkdir -p /data/orbit
+                  cp /config/agents.yml /data/orbit/runtime-agents.yml
+                  echo "Runtime seed done."
+                else
+                  echo "runtime-persistence mode: /data/orbit/runtime-agents.yml already exists, keeping UI edits."
+                fi
+
+                # ── Migration v1: rename judging/comparison keys to verifier/judgment ──────────
+                # Marker file: /data/orbit/.migration-v1-rename-judging-keys
+                # Runs exactly once — skipped on all subsequent pod starts once the marker exists.
+                MIGRATION_MARKER="/data/orbit/.migration-v1-rename-judging-keys"
+                if [ ! -f "$MIGRATION_MARKER" ]; then
+                  echo "Migration v1: renaming judging/comparison YAML keys in runtime-agents.yml..."
+                  RUNTIME_FILE="/data/orbit/runtime-agents.yml"
+                  if [ -f "$RUNTIME_FILE" ]; then
+                    sed -i \
+                      -e 's/^\(\s*\)judging-model:/\1verifier-model:/g' \
+                      -e 's/^\(\s*\)comparison-model:/\1judgment-model:/g' \
+                      -e 's/^\(\s*\)comparison-mode:/\1judgment-mode:/g' \
+                      -e 's/^\(\s*\)comparison-script:/\1judgment-script:/g' \
+                      -e 's/^\(\s*\)judging-prompt:/\1verifier-prompt:/g' \
+                      -e 's/^\(\s*\)comparison-prompt:/\1judgment-prompt:/g' \
+                      -e 's/{judgmentResponse}/{verifierResponse}/g' \
+                      "$RUNTIME_FILE"
+                    echo "Migration v1: key rename complete."
+                  else
+                    echo "Migration v1: runtime file not found, skipping rename."
+                  fi
+                  touch "$MIGRATION_MARKER"
+                  echo "Migration v1: marker written — will not run again."
+                else
+                  echo "Migration v1: already applied, skipping."
+                fi
+                # ── End migration v1 ────────────────────────────────────────────────────────────
+
+                # Fix ownership so the app (UID 1000) can write runtime-agents.yml.
+                # local-path provisioner does not honour fsGroup, so the mounted directory
+                # is owned by root. The init container runs as root and corrects this.
+                echo "Fixing ownership of /data/orbit to 1000:1000..."
+                chown -R 1000:1000 /data/orbit
+                echo "Ownership fixed."
+              else
+                echo "git mode: /config/agents.yml is served read-only from the agents-seed ConfigMap; nothing to copy."
+              fi
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            {{- if .Values.backend.runtimePersistence.enabled }}
+            - name: runtime-data
+              mountPath: /data/orbit
+            {{- end }}
+            {{- with .Values.backend.runtimePersistence.migrateFromConfigMap }}
+            - name: runtime-config-migration
+              mountPath: /migration
+              readOnly: true
+            {{- end }}
+      containers:
+        - name: backend
+          image: {{ include "orbit.image" (dict "registry" .Values.global.imageRegistry "repo" .Values.backend.image.repository "tag" .Values.backend.image.tag) }}
+          imagePullPolicy: {{ .Values.backend.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.backend.containerSecurityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.backend.config.serverPort }}
+              protocol: TCP
+            {{- if .Values.backend.metrics.enabled }}
+            # Platform scraping contract; retain http for Services and probes.
+            # Metrics use the separate internal management listener.
+            - name: metrics
+              containerPort: {{ .Values.backend.metrics.port }}
+              protocol: TCP
+            {{- end }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "orbit.backendConfigName" . }}
+          env:
+            # Pod identity via downward API — feeds service.instance.id in
+            # telemetry (<pod-uid>.<pod-name>, TELEMETRY_STANDARDS.md).
+            - name: ORBIT_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: ORBIT_POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            # Credentials — from the shared Secret (populated by the SealedSecret).
+            # Only secrets with real values are wired here. Monitoring endpoints
+            # (Prometheus, Loki, Tempo/Grafana, OpenSearch) and the primary orbit
+            # DB require no auth in dev — application.yml defaults them to empty.
+            # Add secretKeyRefs here when real credentials become available.
+            - name: LLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "orbit.secretName" . }}
+                  key: llm-api-key
+            - name: DB_ORBIT_LOGS_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "orbit.secretName" . }}
+                  key: db-orbit-logs-username
+            - name: DB_ORBIT_LOGS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "orbit.secretName" . }}
+                  key: db-orbit-logs-password
+            {{- if .Values.backend.config.dbEnabled }}
+            # Orbit database role and password. NOT optional: a missing key must fail the pod
+            # loudly instead of running without credentials.
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "orbit.secretName" . }}
+                  key: db-username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "orbit.secretName" . }}
+                  key: db-password
+            {{- end }}
+            {{- if .Values.keycloak.enabled }}
+            - name: KEYCLOAK_ADMIN_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "orbit.secretName" . }}
+                  key: keycloak-admin-client-secret
+            {{- end }}
+            {{- if .Values.backend.tls.caCertSecret }}
+            - name: ORBIT_TLS_CA_CERT_PATH
+              value: /etc/orbit/tls
+            {{- end }}
+            {{- with .Values.backend.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            {{- if .Values.backend.tls.caCertSecret }}
+            - name: tls-ca-certs
+              mountPath: /etc/orbit/tls
+              readOnly: true
+            {{- end }}
+            {{- if .Values.backend.runtimePersistence.enabled }}
+            - name: runtime-data
+              mountPath: /data/orbit
+            {{- end }}
+          startupProbe:
+            httpGet:
+              path: {{ .Values.backend.config.serverContextPath }}/livez
+              port: http
+            initialDelaySeconds: {{ .Values.backend.startupProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.backend.startupProbe.periodSeconds }}
+            failureThreshold: {{ .Values.backend.startupProbe.failureThreshold }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.backend.config.serverContextPath }}/livez
+              port: http
+            initialDelaySeconds: {{ .Values.backend.livenessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.backend.livenessProbe.periodSeconds }}
+            timeoutSeconds: {{ .Values.backend.livenessProbe.timeoutSeconds }}
+            failureThreshold: {{ .Values.backend.livenessProbe.failureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.backend.config.serverContextPath }}/readyz
+              port: http
+            initialDelaySeconds: {{ .Values.backend.readinessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.backend.readinessProbe.periodSeconds }}
+            timeoutSeconds: {{ .Values.backend.readinessProbe.timeoutSeconds }}
+            failureThreshold: {{ .Values.backend.readinessProbe.failureThreshold }}
+          resources:
+            {{- toYaml .Values.backend.resources | nindent 12 }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "orbit.fullname" . }}-agents-seed
+        {{- if .Values.backend.tls.caCertSecret }}
+        - name: tls-ca-certs
+          secret:
+            secretName: {{ .Values.backend.tls.caCertSecret }}
+        {{- end }}
+        {{- if .Values.backend.runtimePersistence.enabled }}
+        - name: runtime-data
+          {{- if .Values.backend.runtimePersistence.existingClaim }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.backend.runtimePersistence.existingClaim }}
+          {{- else }}
+          persistentVolumeClaim:
+            claimName: {{ include "orbit.fullname" . }}-runtime-data
+          {{- end }}
+        {{- end }}
+        {{- with .Values.backend.runtimePersistence.migrateFromConfigMap }}
+        - name: runtime-config-migration
+          configMap:
+            name: {{ . }}
+        {{- end }}
+      {{- with .Values.backend.nodeName }}
+      nodeSelector:
+        kubernetes.io/hostname: {{ . }}
+      {{- end }}
+      {{- with .Values.backend.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.backend.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

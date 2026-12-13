@@ -1,0 +1,381 @@
+# Generated/modified by AI Kilo Code, used model gti-litellm/glm-5.3
+# =============================================================================
+# ORBIT Helm chart — default values
+# Override per environment with -f my-values.yaml
+# DO NOT put real secret values here — inject via sealed-secrets.
+# =============================================================================
+
+global:
+  # Image pull secret name (create separately if registry is private)
+  imagePullSecrets: []
+  # Registry prefix — set to the org registry, e.g.
+  # registry.example.com/orbit
+  imageRegistry: ""
+  # Image of the busybox-based init containers (wait-for-backend, seed-agents-config).
+  # Override registry/tag to pull from a private mirror.
+  initImage:
+    registry: "docker.io/library"
+    repository: busybox
+    tag: "1.37.0"
+
+# -----------------------------------------------------------------------------
+# Backend — Spring Boot Java 17
+# -----------------------------------------------------------------------------
+backend:
+  image:
+    repository: backend
+    tag: "0.1"
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  # Update strategy — the backend has one writable volume (/data/orbit runtime-data).
+  # RWO storage on a pinned node (e.g. local-path storage) allows
+  # RollingUpdate because old and new pods share the node. RWX storage
+  # allows RollingUpdate on any node. An UNPINNED RWO
+  # workload must use Recreate: a surge pod on another node deadlocks on Multi-Attach,
+  # and with maxUnavailable=0 the old pod is only terminated once the new one is
+  # Ready — which never happens. Recreate kills the old pod first (releasing the
+  # volume attachments), then starts the new one (1-2 min downtime).
+  # Overridden per environment in the deployment values file.
+  strategy:
+    type: Recreate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  service:
+    type: ClusterIP
+    port: 38080
+  # Optional private CA certificates trusted for outbound HTTPS (LLM, Loki, Prometheus, ...).
+  # Name of an existing Secret whose keys are PEM files (e.g. ca.crt); it is mounted at
+  # /etc/orbit/tls and exposed via ORBIT_TLS_CA_CERT_PATH. Added to the JVM trust store.
+  #   kubectl -n orbit create secret generic orbit-ca-certs --from-file=ca.crt=./my-ca.crt
+  tls:
+    caCertSecret: ""
+  # Internal management listener; never exposed by a Service or ingress.
+  metrics:
+    enabled: true
+    port: 9090
+    path: "/actuator/prometheus"
+  # Spring Boot / application config (mapped to env vars in the ConfigMap)
+  config:
+    serverPort: "38080"
+    serverContextPath: "/orbit"
+    # LLM API — shared LiteLLM proxy
+    llmApiUrl: ""
+    llmApiModel: "Gemma4-31b"
+    llmApiModels: "Gemma4-31b,qwen3.6-35b-a3b,agent_qwen3.6-27b,Mistral-Small-3.2-24B-Instruct,agent_omnicoder-9b,glm-5.3-flash,qwen3.8-flash-next"
+    llmApiTimeout: "300000"
+    # Per-model timeout overrides (ms): "model=ms,model2=ms"
+    llmApiModelTimeouts: "agent_omnicoder-9b=900000,glm-5.3-flash=900000"
+    llmApiMaxTimeoutRetries: "1"
+    # Monitoring data sources (URLs — non-secret; credentials come from the secret)
+    prometheusUrl: ""
+    prometheusPollIntervalSeconds: "120"
+    prometheusInfraUrl: ""
+    prometheusInfraPollIntervalSeconds: "120"
+    lokiUrl: ""
+    lokiPushPath: "/loki/api/v1/push"
+    lokiPollIntervalSeconds: "15"
+    lokiOrbitAgentPollIntervalSeconds: "15"
+    lokiLiveStreamPollIntervalSeconds: "15"
+    tempoUrl: ""
+    tempoGrafanaProxyPath: "/api/datasources/proxy/uid/"
+    tempoApiPathTags: "/api/search/tags"
+    tempoApiPathV2Tags: "/api/v2/search/tags"
+    tempoApiPathTagValues: "/api/search/tag/"
+    tempoApiPathV2TagValues: "/api/v2/search/tag/"
+    tempoApiPathV2Spans: "/api/v2/spans"
+    tempoPollIntervalSeconds: "30"
+    grafanaUrl: ""
+    tempoDatasourceUid: "Tempo"
+    opensearchUrl: ""
+    opensearchDefaultIndex: "logs-*-infra"
+    opensearchMaxHits: "100"
+    opensearchPollIntervalSeconds: "15"
+    # ── Orbit database (own, writable, Flyway-managed) ──────────────────────────
+    # Orbit's own PostgreSQL database: personal access tokens live here. Flyway creates and
+    # migrates the schema when the backend starts (src/main/resources/db/migration). NOT the
+    # read-only LLM logs database below. OFF by default: nothing connects until dbEnabled is true
+    # and a host is set (the render fails if dbEnabled is true without a host). With it off,
+    # access tokens are kept in memory only (lost on restart).
+    # Credentials are never in values: db-username / db-password in the Secret
+    # {{ release }}-secrets (see templates/secrets.yaml / sealedsecret.yaml).
+    dbEnabled: false
+    dbHost: ""
+    dbPort: "5432"
+    dbName: "orbit"
+    # Schema owned by Orbit inside dbName. Flyway creates it when dbCreateSchema is true; use
+    # "public" (and dbCreateSchema false) when the role owns the database and no extra schema is wanted.
+    dbSchema: "orbit"
+    dbCreateSchema: true
+    dbPoolSize: "10"
+    dbSslMode: "disable"
+    # Orbit logs database (external, read-only) — LLM logs. Set the host per environment.
+    dbOrbitLogsHost: ""
+    dbOrbitLogsPort: "5432"
+    dbOrbitLogsName: "orbit_logs"
+    dbOrbitLogsPoolSize: "5"
+    dbOrbitLogsSslMode: "disable"
+    # ── Agent persistence ───────────────────────────────────────────────────────
+    # git                 — load/save through /config/agents.yml, served read-only from
+    #                       the agents-seed ConfigMap (git source; no PVC). UI saves do
+    #                       not persist (read-only mount) — git remains authoritative.
+    # runtime-persistence — UI edits are written to /data/orbit/runtime-agents.yml on the
+    #                       runtime PVC (RWX or RWO). On first boot the
+    #                       init container seeds it from /config/agents.yml; afterwards UI
+    #                       edits survive pod restarts and Helm upgrades. Set this to
+    #                       runtime-persistence in your deployment values when
+    #                       you want UI changes to survive restarts and upgrades.
+    # configmap           — UI edits are written to the AGENTS_RUNTIME_CONFIGMAP_NAME
+    #                       ConfigMap through the in-cluster Kubernetes API (the pod's
+    #                       ServiceAccount + the Role/RoleBinding from
+    #                       agents-runtime-rbac.yaml). The pod carries NO writable volume:
+    #                       no PVC, no node pinning, no NFS client on workers, unpinned
+    #                       zero-downtime RollingUpdate. On first boot the ConfigMap is
+    #                       seeded from /config/agents.yml; afterwards UI edits survive
+    #                       restarts and upgrades. The ConfigMap is runtime-owned state —
+    #                       it is deliberately NOT rendered by the chart.
+    agentsPersistenceMode: "git"
+    agentsRuntimePersistencePath: "/data/orbit/runtime-agents.yml"
+    # Name of the runtime ConfigMap used in configmap mode. Must match the name
+    # pinned in templates/agents-runtime-rbac.yaml (both read this same value).
+    agentsRuntimeConfigMapName: "orbit-agents-runtime"
+    # Agent identity / telemetry
+    orbitProject: "orbit"
+    # Extra CORS origin patterns, comma-separated (e.g. "https://*.example.com"). Empty = none.
+    corsAllowedOrigins: ""
+    orbitEnvironment: "dev"
+    # orbitVersion and otelTelemetryServiceVersion removed — version is derived in the Helm
+    # template as "bl-<backend.image.tag>_ui-<frontendImageTag>" so the two image tags are
+    # the single source of truth and cannot drift independently.
+    frontendImageTag: "unknown"
+    # OTel traces → Tempo via OTLP HTTP (in-cluster endpoint)
+    # OTel traces → Tempo via OTLP HTTP (base URL — Spring Boot auto-config appends /v1/traces)
+    # TELEMETRY_STANDARDS.md identity: service_name is the component name
+    # (<service-namespace>-backend), never a bare "backend".
+    otelTelemetryServiceName: "orbit-backend"
+    otelTelemetryServiceNamespace: "orbit"
+    otelTelemetryEnvironment: "dev"
+    otelTelemetryTempoEndpoint: "http://tempo.observability.svc.cluster.local:4318"
+    otelTelemetrySampleRatio: "1.0"
+  # Additional pod annotations; Prometheus annotations derive exclusively from metrics.
+  podAnnotations: {}
+  resources:
+    requests:
+      cpu: "1000m"
+      memory: "1Gi"
+    limits:
+      cpu: "2000m"
+      memory: "2Gi"
+  # /config is served read-only from the agents-seed ConfigMap (git source) — no PVC.
+  # Persistent volume for /data/orbit (runtime-agents.yml — written by the app in
+  # runtime-persistence mode). Keeps UI edits across pod restarts and Helm upgrades.
+  # Only used when agentsPersistenceMode is "runtime-persistence".
+  # Default RWO (override per environment in the deployment values).
+  # Cilium NetworkPolicy granting backend egress to the Kubernetes API server —
+  # required by configmap persistence mode on Cilium default-deny clusters.
+  # MUST stay false on clusters without the Cilium CNP CRD
+  # (rendering it there breaks the ArgoCD sync).
+  ciliumNetworkPolicy:
+    enabled: false
+    # Identity the ArgoCD app controller uses when deploying into this
+    # namespace — granted Cilium CNP rights by argocd-cilium-rbac.yaml
+    # (ArgoCD itself needs them to apply the orbit-agents-kubeapi CNP).
+    argocdManager:
+      serviceAccount: argocd-manager
+      namespace: knowledge-extractor
+  runtimePersistence:
+    enabled: false
+    size: 128Mi
+    # storageClass: ""
+    accessMode: ReadWriteOnce
+    existingClaim: ""
+    # One-time migration source when moving from configmap persistence to a PVC.
+    # When non-empty, the init container copies runtime-agents.yml from this
+    # ConfigMap into an empty runtime PVC, then writes a migration marker.
+    migrateFromConfigMap: ""
+  podSecurityContext:
+    fsGroup: 1000
+  containerSecurityContext:
+    runAsUser: 1000
+    runAsGroup: 1000
+    runAsNonRoot: true
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: false  # Spring Boot writes temp files + runtime PVC
+  startupProbe:
+    httpGet:
+      path: /orbit/livez
+      port: http
+    initialDelaySeconds: 30
+    periodSeconds: 10
+    failureThreshold: 9  # 30 + 9*10 = 120 s max
+  livenessProbe:
+    httpGet:
+      path: /orbit/livez
+      port: http
+    initialDelaySeconds: 90
+    periodSeconds: 30
+    timeoutSeconds: 10
+    failureThreshold: 3
+  readinessProbe:
+    httpGet:
+      path: /orbit/readyz
+      port: http
+    initialDelaySeconds: 60
+    periodSeconds: 15
+    timeoutSeconds: 10
+    failureThreshold: 3
+  nodeName: ""
+  tolerations: []
+  affinity: {}
+  extraEnv: []
+
+# -----------------------------------------------------------------------------
+# Frontend — Angular SPA served by Nginx
+# -----------------------------------------------------------------------------
+frontend:
+  image:
+    repository: frontend
+    tag: "0.1"
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  service:
+    type: ClusterIP
+    port: 38081
+  resources:
+    requests:
+      cpu: "100m"
+      memory: "128Mi"
+    limits:
+      cpu: "500m"
+      memory: "256Mi"
+  podSecurityContext:
+    fsGroup: 102  # nginx-app group
+  containerSecurityContext:
+    runAsUser: 100   # nginx-app (created via adduser -S in Dockerfile.frontend)
+    runAsGroup: 102  # nginx-app group
+    runAsNonRoot: true
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: false  # nginx writes pid / cache
+  livenessProbe:
+    httpGet:
+      path: /health
+      port: 38081
+    initialDelaySeconds: 15
+    periodSeconds: 30
+    timeoutSeconds: 5
+    failureThreshold: 3
+  readinessProbe:
+    httpGet:
+      path: /health
+      port: 38081
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  nodeName: ""
+  tolerations: []
+  affinity: {}
+
+# -----------------------------------------------------------------------------
+# Ingress (Istio VirtualService — routes to the frontend nginx, which reverse
+# proxies /api/* and SSE streams to the backend)
+# -----------------------------------------------------------------------------
+ingress:
+  enabled: true
+  gateway: istio-system/istio-gw
+  host: orbit.example.com  # override per environment
+
+# -----------------------------------------------------------------------------
+# Keycloak – OAuth2 / OIDC identity provider
+# Mirrors the knowledge-librarian integration:
+#   - backend: JWT validation via issuer / JWK-set URI; Admin REST API calls via
+#     a confidential service-account client (client_credentials grant), scoped
+#     to the app realm only (no master-realm admin credentials).
+#   - frontend: browser reaches the token / userinfo / logout endpoints via
+#     KEYCLOAK_URL (runtime env injection), using a separate public client.
+# User management is done directly in the Keycloak admin console.
+#
+# IMPORTANT (orbit): the backend/frontend CODE is not yet switched to consume
+# these values — every backend endpoint is still permitAll(). This section wires
+# the chart so the env vars are in place; flip `enabled: true` once the realm +
+# clients exist AND the code reads them. Until then the pod is unaffected.
+# -----------------------------------------------------------------------------
+# Personal access tokens - alternative to a Keycloak JWT for scripts/CI. Only active when
+# keycloak.enabled is true. Only token SHA-256 hashes are stored, in the Orbit database
+# (backend.config.dbEnabled); without it tokens live in memory and are lost on restart.
+accessTokens:
+  enabled: true
+  maxLifetimeDays: 365
+  defaultLifetimeDays: 30
+  maxPerUser: 20
+  # Allow tokens that are valid until revoked (no expiry). Needs DB migration V2 (deployed with the app).
+  unlimitedLifetimeAllowed: true
+  # Durable PAT usage journal (table access_token_usage, Flyway V3). Requires the Orbit database.
+  usageAudit:
+    enabled: true
+    retentionDays: 90
+keycloak:
+  # Master switch — renders the KEYCLOAK_* env vars and the secret mount below.
+  # Keep false until the orbit realm + clients exist, otherwise the pod fails
+  # to start (the KEYCLOAK_ADMIN_CLIENT_SECRET secretKeyRef key must exist).
+  enabled: false
+  # Public base URL of the Keycloak server as seen by the browser.
+  serverUrl: ""
+  # Application realm
+  realm: "orbit"
+  # Confidential service-account client used by the backend to call the
+  # Keycloak Admin REST API (client_credentials grant). Its service-account
+  # roles must be scoped to `realm` only (realm-management -> manage-users).
+  # The client secret is injected from the shared Secret (keycloak-admin-client-secret).
+  adminClientId: "orbit-backend"
+  # Public browser client used by the SPA (login/logout via Authorization Code
+  # flow). Reference only — the frontend CODE currently hardcodes nothing and
+  # does not consume these yet; the realm/client-id will be wired there later.
+  frontendClientId: "orbit-frontend"
+
+# -----------------------------------------------------------------------------
+# Secrets — placeholder reference values. The SealedSecret (sealedsecret.yaml)
+# carries the real encrypted values; keep secrets.create=false so ArgoCD and the
+# sealed-secrets controller don't fight over ownership.
+# -----------------------------------------------------------------------------
+secrets:
+  # When true, the chart renders a plaintext Secret from the placeholder values
+  # below (templates/secrets.yaml). Set to false when a committed SealedSecret
+  # is used, or when the Secret is managed externally via kubectl (e.g. on
+  # clusters without the sealed-secrets controller).
+  create: false
+  # Only real credentials are listed. Monitoring endpoints and the primary orbit
+  # DB require no auth in dev — add values here when credentials become available.
+  llmApiKey: ""
+  dbOrbitLogsUsername: ""
+  dbOrbitLogsPassword: ""
+  # Orbit database (backend.config.dbEnabled): role and password. Rendered into the Secret only
+  # when set; a missing key fails the pod loudly when dbEnabled is true.
+  dbUsername: ""
+  dbPassword: ""
+  # Keycloak service-account client secret (orbit-backend client).
+  # Used by the backend for the client_credentials Admin API grant when
+  # keycloak.enabled=true. Injected via the shared Secret
+  # (key: keycloak-admin-client-secret).
+  # Inject via: helm upgrade ... --set secrets.keycloakAdminClientSecret=$KC_CLIENT_SECRET
+  keycloakAdminClientSecret: ""
+
+# -----------------------------------------------------------------------------
+# SealedSecret rendering — requires the sealed-secrets controller (and its
+# bitnami.com/v1alpha1 CRD) in the target cluster. Keep enabled=false on clusters
+# without it, otherwise `helm install` fails with "no matches for kind SealedSecret".
+# The sealed values belong to the environment's deployment config (e.g. ArgoCD
+# values), never to this chart. Keys: db-orbit-logs-username, db-orbit-logs-password,
+# llm-api-key, keycloak-admin-client-secret (values from `kubeseal --raw`).
+# -----------------------------------------------------------------------------
+sealedSecret:
+  enabled: false
+  encryptedData: {}
+
+# -----------------------------------------------------------------------------
+# Service Account
+# -----------------------------------------------------------------------------
+serviceAccount:
+  create: true
+  annotations: {}
+  name: ""

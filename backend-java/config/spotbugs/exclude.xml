@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SpotBugs exclude filter.
+
+  Suppresses style/noise findings that are false positives in this codebase,
+  while keeping real bug classes (NP_*, RV_*, IS2_*, SQL_*, BC_*, OBL_*, ...)
+  enabled so SpotBugs gates on genuine defects.
+
+  Global noise exclusions:
+  - EI_EXPOSE_REP / EI_EXPOSE_REP2: Lombok @Data/@Builder/@Getter/@Setter and
+    Spring constructor-injected beans pass/return mutable collections/services
+    by reference; defensive copying is impractical and not a real risk here.
+  - DM_CONVERT_CASE: locale-default String.toLowerCase()/toUpperCase() noise.
+  - REC_CATCH_EXCEPTION: defensive catch (Exception e) wrappers around third-party
+    calls (Jackson, HTTP, metrics, DB cleanup).
+  - PI_DO_NOT_REUSE_PUBLIC_IDENTIFIERS_*: flags idiomatic nested types/names
+    like Status, Entry, Options, Source, Level, Type, DataSource, KeyValue.
+  - UWF_FIELD_NOT_INITIALIZED_IN_CONSTRUCTOR: JUnit 5 @BeforeEach / @Mock /
+    @TempDir test fields initialized outside the constructor.
+
+  Scoped justifications:
+  - PostgresTestSupport.dropSchema (SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE):
+    PostgreSQL DDL (DROP SCHEMA) cannot use bind parameters; the method validates
+    the schema name against ^t_[0-9a-f]{12}$ before executing.
+  - AgentConfigMapStore (DMI_HARDCODED_ABSOLUTE_FILENAME): the Kubernetes ServiceAccount
+    projection lives at a fixed, well-known path inside every pod.
+  - IncidentSearchService / OrbitOutputSearchService (VA_FORMAT_STRING_USES_NEWLINE): the
+    newlines are part of LLM prompt text blocks and must stay "\n" (not platform "%n").
+-->
+<FindBugsFilter xmlns="https://github.com/spotbugs/filter/3.0.0">
+  <Match>
+    <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2,DM_CONVERT_CASE,REC_CATCH_EXCEPTION,PI_DO_NOT_REUSE_PUBLIC_IDENTIFIERS_CLASS_NAMES,PI_DO_NOT_REUSE_PUBLIC_IDENTIFIERS_FIELD_NAMES,PI_DO_NOT_REUSE_PUBLIC_IDENTIFIERS_LOCAL_VARIABLE_NAMES,PI_DO_NOT_REUSE_PUBLIC_IDENTIFIERS_METHOD_NAMES,UWF_FIELD_NOT_INITIALIZED_IN_CONSTRUCTOR"/>
+  </Match>
+  <Match>
+    <Class name="sk.innovaite.orbit.accesstoken.PostgresTestSupport"/>
+    <Method name="dropSchema"/>
+    <Bug pattern="SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE"/>
+  </Match>
+  <Match>
+    <Class name="sk.innovaite.orbit.agents.AgentConfigMapStore"/>
+    <Bug pattern="DMI_HARDCODED_ABSOLUTE_FILENAME"/>
+  </Match>
+  <Match>
+    <Or>
+      <Class name="sk.innovaite.orbit.incident.IncidentSearchService"/>
+      <Class name="sk.innovaite.orbit.orbitoutput.OrbitOutputSearchService"/>
+    </Or>
+    <Bug pattern="VA_FORMAT_STRING_USES_NEWLINE"/>
+  </Match>
+</FindBugsFilter>

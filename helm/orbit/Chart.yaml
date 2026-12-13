@@ -1,0 +1,22 @@
+apiVersion: v2
+name: orbit
+description: >
+  ORBIT (Observability & Response Bot for Infrastructure Telemetry) — AI-powered
+  observability agent that monitors Loki logs, Prometheus metrics, and Tempo
+  traces, runs configurable LLM and rule-based analysis flows, and surfaces
+  anomalies in a real-time dashboard. Spring Boot Java 17 backend + Angular SPA
+  served by Nginx.
+type: application
+version: "1"
+appVersion: "0.1.0"
+
+maintainers:
+  - name: ORBIT maintainers
+
+keywords:
+  - orbit
+  - observability
+  - llm
+  - monitoring
+  - spring-boot
+  - angular

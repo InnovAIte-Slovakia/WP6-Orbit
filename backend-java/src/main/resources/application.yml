@@ -1,0 +1,333 @@
+spring:
+  application:
+    name: orbit-agent
+  
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.jpa.JpaRepositoriesAutoConfiguration
+      - org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration
+      # Suppress Spring Boot's JWT decoder auto-configuration.
+      # It unconditionally tries to build a JwtDecoder from the JWK Set URI property,
+      # which fails at startup with "jwkSetUri cannot be empty" when the env var is not set
+      # (local dev / Docker without Keycloak). Our SecurityConfig registers a conditional
+      # JwtDecoder bean directly via @ConditionalOnExpression, and wires it into the
+      # filter chain via http.oauth2ResourceServer(), so this auto-config is not needed.
+      - org.springframework.boot.autoconfigure.security.oauth2.resource.servlet.OAuth2ResourceServerAutoConfiguration
+
+  # OAuth2 Resource Server — Keycloak JWT validation.
+  # Both URIs are injected by the Helm chart when keycloak.enabled=true.
+  # When empty (local dev without Keycloak), SecurityConfig skips JWT setup entirely.
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${KEYCLOAK_ISSUER_URI:}
+          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:}
+
+  # Import external agent flow configuration.
+  # The file is optional – if not found, defaults from AgentFlowProperties are used.
+  # In Docker, mount your custom agents.yml to /config/agents.yml inside the container.
+  # Locally, place agents.yml in the working directory under config/agents.yml.
+  config:
+    import:
+      - "optional:file:./config/agents.yml"
+      - "optional:file:/config/agents.yml"
+
+server:
+  port: 38080
+  servlet:
+    context-path: /orbit
+  compression:
+    enabled: true
+    mime-types: application/json,application/xml,text/html,text/xml,text/plain
+
+logging:
+  level:
+    root: INFO
+    sk.innovaite: DEBUG
+    org.springframework.web: INFO
+
+# LLM Configuration
+llm:
+  api:
+    url: ${LLM_API_URL:}
+    key: ${LLM_API_KEY:}
+    # Initially active model (must be one of the models listed below)
+    model: ${LLM_API_MODEL:agent_qwen3.6-27b}
+    # Comma-separated list of all available models
+    models: ${LLM_API_MODELS:Gemma4-31b,qwen3.6-35b-a3b,agent_qwen3.6-27b,Mistral-Small-3.2-24B-Instruct,agent_omnicoder-9b,glm-5.3-flash,qwen3.8-flash-next}
+    timeout: ${LLM_API_TIMEOUT:300000}
+    # Per-model read-timeout overrides in ms: "modelA=600000,modelB=900000". Models not listed use `timeout`.
+    model-timeouts: ${LLM_API_MODEL_TIMEOUTS:agent_omnicoder-9b=900000}
+    # Max retries after a read timeout (a timed-out request keeps running server-side). 5xx/connection errors use max-retries.
+    max-timeout-retries: ${LLM_API_MAX_TIMEOUT_RETRIES:1}
+    max-retries: 3
+    retry-delay-ms: 2000
+
+# Monitoring Data Sources Configuration
+# Set credentials via environment variables or override here
+monitoring:
+  # Legacy shared fallback interval (seconds). Per-source intervals below take precedence.
+  poll-interval-seconds: 15
+  max-entries-per-source: 200
+
+  prometheus:
+    enabled: true
+    base-url: ${PROMETHEUS_URL:}
+    api-path: /api/v1
+    username: ${PROMETHEUS_USERNAME:}
+    password: ${PROMETHEUS_PASSWORD:}
+    timeout-seconds: 10
+    # Default PromQL query for real-time monitoring
+    default-query: "{__name__=~\"up|litellm_proxy_total_requests_metric_total|litellm_proxy_failed_requests_metric_total\"}"
+    # Prometheus metrics change slowly – poll every 2 minutes by default
+    poll-interval-seconds: ${PROMETHEUS_POLL_INTERVAL_SECONDS:120}
+
+  # Second Prometheus instance for infrastructure metrics.
+  # Configure PROMETHEUS_INFRA_URL (and optionally PROMETHEUS_INFRA_USERNAME/PASSWORD)
+  # to point to the infra Prometheus. Leave blank to disable infra target.
+  prometheus-infra:
+    enabled: true
+    base-url: ${PROMETHEUS_INFRA_URL:}
+    api-path: /api/v1
+    username: ${PROMETHEUS_INFRA_USERNAME:}
+    password: ${PROMETHEUS_INFRA_PASSWORD:}
+    timeout-seconds: 10
+    default-query: "{__name__=~\"up\"}"
+    poll-interval-seconds: ${PROMETHEUS_INFRA_POLL_INTERVAL_SECONDS:120}
+
+  loki:
+    enabled: true
+    base-url: ${LOKI_URL:}
+    push-path: ${LOKI_PUSH_PATH:/loki/api/v1/push}
+    username: ${LOKI_USERNAME:}
+    password: ${LOKI_PASSWORD:}
+    timeout-seconds: 10
+    # Default LogQL query for real-time log streaming.
+    # service_name is the OTel resource attribute; service is the Ashlin/Grafana label.
+    # Using service_name=~".+" captures all OTel-instrumented apps (litellm, etc.)
+    # as well as Ashlin apps that also set service_name.
+    default-query: '{service_name=~".+"}'
+    max-lines: 100
+    # Telemetry-standards labels pushed with every orbit-agent log entry
+    project: ${ORBIT_PROJECT:orbit}
+    environment: ${ORBIT_ENVIRONMENT:dev}
+    version: ${ORBIT_VERSION:unknown}
+    # Per-stream poll intervals (seconds)
+    poll-interval-seconds: ${LOKI_POLL_INTERVAL_SECONDS:15}
+    orbit-agent-poll-interval-seconds: ${LOKI_ORBIT_AGENT_POLL_INTERVAL_SECONDS:15}
+    live-stream-poll-interval-seconds: ${LOKI_LIVE_STREAM_POLL_INTERVAL_SECONDS:15}
+
+  tempo:
+    enabled: true
+    # Direct Tempo HTTP API (preferred when set).
+    # e.g. https://tempo.example.com
+    base-url: ${TEMPO_URL:}
+    # Grafana proxy fallback (used only when TEMPO_URL is blank).
+    grafana-url: ${GRAFANA_URL:}
+    datasource-uid: ${TEMPO_DATASOURCE_UID:Tempo}
+    # API path defaults (formerly Java constants)
+    grafana-proxy-path: ${TEMPO_GRAFANA_PROXY_PATH:/api/datasources/proxy/uid/}
+    api-path-tags: ${TEMPO_API_PATH_TAGS:/api/search/tags}
+    api-path-v2-tags: ${TEMPO_API_PATH_V2_TAGS:/api/v2/search/tags}
+    api-path-tag-values: ${TEMPO_API_PATH_TAG_VALUES:/api/search/tag/}
+    api-path-v2-tag-values: ${TEMPO_API_PATH_V2_TAG_VALUES:/api/v2/search/tag/}
+    api-path-v2-spans: ${TEMPO_API_PATH_V2_SPANS:/api/v2/spans}
+    # Auth: Bearer token takes priority over username/password.
+    # For direct Tempo: set TEMPO_TOKEN (or TEMPO_USERNAME/TEMPO_PASSWORD).
+    # For Grafana proxy: set GRAFANA_TOKEN (or GRAFANA_USERNAME/GRAFANA_PASSWORD).
+    token: ${TEMPO_TOKEN:${GRAFANA_TOKEN:}}
+    username: ${TEMPO_USERNAME:${GRAFANA_USERNAME:}}
+    password: ${TEMPO_PASSWORD:${GRAFANA_PASSWORD:}}
+    timeout-seconds: 10
+    max-traces: 50
+    # Poll every 30 s for a near-live feel on the home screen.
+    poll-interval-seconds: ${TEMPO_POLL_INTERVAL_SECONDS:30}
+
+  opensearch:
+    enabled: true
+    base-url: ${OPENSEARCH_URL:}
+    username: ${OPENSEARCH_USERNAME:}
+    password: ${OPENSEARCH_PASSWORD:}
+    api-key: ${OPENSEARCH_API_KEY:}
+    timeout-seconds: 10
+    default-index: ${OPENSEARCH_DEFAULT_INDEX:logs-*-infra}
+    default-query: '{"match_all":{}}'
+    max-hits: ${OPENSEARCH_MAX_HITS:100}
+    poll-interval-seconds: ${OPENSEARCH_POLL_INTERVAL_SECONDS:15}
+
+# External Database Configuration
+# Set credentials via environment variables or override here
+# This connects to an existing external PostgreSQL database for reading data
+db:
+  # Orbit's own PostgreSQL database (access tokens). Schema managed by Flyway (db/migration).
+  # Off by default: without it access tokens live in memory only. DB_USERNAME / DB_PASSWORD are
+  # secrets: environment only, empty defaults, never a literal here.
+  enabled: ${DB_ENABLED:false}
+  host: ${DB_HOST:}
+  port: ${DB_PORT:5432}
+  name: ${DB_NAME:orbit}
+  schema: ${DB_SCHEMA:orbit}
+  create-schema: ${DB_CREATE_SCHEMA:true}
+  username: ${DB_USERNAME:}
+  password: ${DB_PASSWORD:}
+  pool-size: ${DB_POOL_SIZE:10}
+  ssl-mode: ${DB_SSL_MODE:disable}
+  migrate-retry-ms: ${DB_MIGRATE_RETRY_MS:60000}
+
+# Orbit Logs Database Configuration (read-only)
+# This connects to the orbit_logs database for reading LLM logs
+# Set DB_ORBIT_LOGS_HOST to the database host; it must be reachable from the backend
+db-orbit-logs:
+  host: ${DB_ORBIT_LOGS_HOST:}
+  port: ${DB_ORBIT_LOGS_PORT:5432}
+  name: ${DB_ORBIT_LOGS_NAME:orbit_logs}
+  username: ${DB_ORBIT_LOGS_USERNAME:orbit_user}
+  password: ${DB_ORBIT_LOGS_PASSWORD:}
+  pool-size: ${DB_ORBIT_LOGS_POOL_SIZE:5}
+  ssl-mode: ${DB_ORBIT_LOGS_SSL_MODE:disable}
+
+# Swagger / OpenAPI documentation
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+    enabled: true
+  swagger-ui:
+    path: /swagger-ui/index.html
+    enabled: true
+    # Group all endpoints under one page
+    tags-sorter: alpha
+    operations-sorter: alpha
+    display-request-duration: true
+    try-it-out-enabled: true
+  # Show all endpoints including actuator (if added later)
+  show-actuator: false
+  # Packages to scan for controllers
+  packages-to-scan: sk.innovaite.orbit
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Telemetry — Ashlin TELEMETRY_STANDARDS.md
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# Observability stack:
+#   Traces  → Tempo  via OTLP HTTP (gRPC NOT used — not exposed on public ingress)
+#   Metrics → Prometheus via /actuator/prometheus scrape (or remote-write for local-dev)
+#   Logs    → stdout (collected by Fluentd in K8s) or pushed by AgentFlowLokiReporter
+
+# Spring Boot Actuator — exposes /actuator/prometheus for Prometheus scraping
+management:
+  # Internal pod listener only; not routed by the application Service/ingress.
+  server:
+    port: ${MANAGEMENT_SERVER_PORT:9090}
+  endpoints:
+    web:
+      base-path: ${MANAGEMENT_ENDPOINTS_WEB_BASE_PATH:/actuator}
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      show-details: never
+      show-components: never
+      probes:
+        enabled: true
+        add-additional-paths: true
+    prometheus:
+      enabled: true
+  metrics:
+    export:
+      prometheus:
+        enabled: true
+    # Common tags applied to ALL Micrometer metrics.
+    # Standard underscore label names (TELEMETRY_STANDARDS.md) — must match the
+    # Loki stream labels and OTel Resource attributes.
+    tags:
+      project: ${orbit.telemetry.project:orbit}
+      service_namespace: ${orbit.telemetry.namespace:orbit}
+      service_name: ${orbit.telemetry.service-name:orbit-backend}
+      deployment_environment_name: ${OTEL_ENVIRONMENT:local-dev}
+
+# Micrometer tracing bridge — bridges OTel spans into Micrometer and injects
+# traceId / spanId into SLF4J MDC automatically (for structured log output).
+  tracing:
+    enabled: true
+    sampling:
+      probability: ${orbit.telemetry.sample-ratio:1.0}
+# ─────────────────────────────────────────────────────────────────────────────
+# OpenTelemetry — Spring Boot 3.2 OTLP auto-configuration.
+# Spring Boot 3.2 reads management.otlp.tracing.endpoint and wires an
+# OtlpHttpSpanExporter (HTTP/protobuf) automatically — no SDK init call needed.
+# The exporter is always HTTP/protobuf; there is no "transport" property in 3.2.
+# ─────────────────────────────────────────────────────────────────────────────
+  otlp:
+    tracing:
+      endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://tempo.observability.svc.cluster.local:4318/v1/traces}
+  # OTel SDK resource attributes — these are stamped on every span exported to Tempo.
+  # Spring Boot 3.2 merges these into the SdkTracerProvider Resource, overriding the
+  # default service.name that would otherwise be taken from spring.application.name.
+  # All required identity attributes from TELEMETRY_STANDARDS.md are set here.
+  # OTEL_SERVICE_VERSION is set by Helm as "bl-<backend-tag>_ui-<frontend-tag>";
+  # ORBIT_POD_UID/ORBIT_POD_NAME come from the pod downward API.
+  opentelemetry:
+    resource-attributes:
+      "service.name": ${orbit.telemetry.service-name:orbit-backend}
+      "service.namespace": ${orbit.telemetry.namespace:orbit}
+      "service.version": ${orbit.telemetry.service-version:bl-local_ui-local}
+      "service.instance.id": ${orbit.telemetry.instance-id:local.local}
+      "deployment.environment.name": ${OTEL_ENVIRONMENT:local-dev}
+      "project": ${orbit.telemetry.project:orbit}
+
+# Orbit telemetry identity — kept for Loki stream labels and Prometheus tags.
+orbit:
+  telemetry:
+    project: ${ORBIT_TELEMETRY_PROJECT:orbit}
+    namespace: ${ORBIT_TELEMETRY_NAMESPACE:orbit}
+    service-name: ${OTEL_SERVICE_NAME:orbit-backend}
+    service-version: ${OTEL_SERVICE_VERSION:bl-local_ui-local}
+    environment: ${OTEL_ENVIRONMENT:local-dev}
+    instance-id: ${ORBIT_SERVICE_INSTANCE_ID:${ORBIT_POD_UID:local}.${ORBIT_POD_NAME:local}}
+    sample-ratio: ${OTEL_TRACES_SAMPLER_ARG:1.0}
+  # Personal access tokens (alternative to a Keycloak JWT for scripts/CI). Only the SHA-256 hash
+  # of a token is stored, in the Orbit database (db.* above); in memory when db.enabled=false.
+  # Only active when Keycloak is configured. No secret values live here.
+  access-tokens:
+    enabled: ${ACCESS_TOKENS_ENABLED:true}
+    max-lifetime-days: ${ACCESS_TOKENS_MAX_LIFETIME_DAYS:365}
+    default-lifetime-days: ${ACCESS_TOKENS_DEFAULT_LIFETIME_DAYS:30}
+    max-per-user: ${ACCESS_TOKENS_MAX_PER_USER:20}
+    unlimited-lifetime-allowed: ${ACCESS_TOKENS_UNLIMITED_LIFETIME_ALLOWED:true}
+    # Durable journal of PAT requests (table access_token_usage; needs db.enabled=true, no-op otherwise).
+    usage-audit:
+      enabled: ${ACCESS_TOKENS_USAGE_AUDIT_ENABLED:true}
+      retention-days: ${ACCESS_TOKENS_USAGE_AUDIT_RETENTION_DAYS:90}
+
+# Agent configuration persistence.
+# persistence-mode:
+#   git                 — AS-IS. agents.yml is loaded from the Git-sourced path
+#                         (/config/agents.yml or ./config/agents.yml). UI edits are
+#                         written back to that same file. If the file is mounted
+#                         read-only (Kubernetes ConfigMap) edits are lost on restart.
+#   runtime-persistence — UI edits are written to `runtime-persistence-path`, a
+#                         separate writable location that survives restarts.
+#                         On startup the runtime file takes precedence over the
+#                         Git source. The Git source is never modified.
+#                         Requires the runtime path to be backed by a writable
+#                         volume (Docker named volume, Kubernetes PVC, writable dir).
+#   configmap           — UI edits are written to the `runtime-configmap-name`
+#                         ConfigMap in the Kubernetes API using the pod's
+#                         ServiceAccount (in-cluster only). On startup the
+#                         ConfigMap takes precedence over the Git source; if it
+#                         does not exist, the Git source is used (first boot).
+#                         No writable volume needed — the pod is stateless.
+#                         Requires a Role/RoleBinding on the ConfigMap
+#                         (rendered by the Helm chart in this mode).
+agents:
+  persistence-mode: ${AGENTS_PERSISTENCE_MODE:git}
+  runtime-persistence-path: ${AGENTS_RUNTIME_PERSISTENCE_PATH:/data/orbit/runtime-agents.yml}
+  runtime-configmap-name: ${AGENTS_RUNTIME_CONFIGMAP_NAME:orbit-agents-runtime}
+  # Sandbox for user-provided JS scripts (JS / LLM_LOG_JS / JUDGING in JS mode).
+  # Scripts run in a dedicated pool (separate from the LLM executor) with a hard time limit.
+  js-sandbox:
+    timeout-ms: ${AGENTS_JS_TIMEOUT_MS:5000}
+    pool-size: ${AGENTS_JS_POOL_SIZE:4}
+    queue-size: ${AGENTS_JS_QUEUE_SIZE:8}

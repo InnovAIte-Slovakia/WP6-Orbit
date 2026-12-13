@@ -1,0 +1,2569 @@
+<div class="edit-container">
+  <!-- Header -->
+  <div class="edit-header">
+    <div class="header-left">
+      <a [routerLink]="backTo()" class="back-link" matTooltip="Back">
+        <mat-icon>arrow_back</mat-icon>
+      </a>
+      <mat-icon class="header-icon">{{ isNew ? 'add_circle' : 'edit' }}</mat-icon>
+      <div>
+        <h1>{{ isNew ? (copyFromName ? 'Copy Flow' : 'New Flow') : 'Edit Flow' }}</h1>
+        @if (!isNew) {
+          <span class="subtitle">Editing: <code>{{ originalName }}</code></span>
+        }
+        @if (isNew && copyFromName) {
+          <span class="subtitle">Copying from: <code>{{ copyFromName }}</code></span>
+        }
+        @if (isNew && !copyFromName) {
+          <span class="subtitle">Create a brand new agent flow</span>
+        }
+      </div>
+    </div>
+    <div class="header-actions">
+      @if (!isNew) {
+        <button mat-stroked-button
+          [color]="showYamlEditor ? 'accent' : ''"
+          (click)="showYamlEditor ? closeYamlEditor() : openYamlEditor()"
+          matTooltip="Edit this flow's configuration directly as YAML">
+          <mat-icon>code</mat-icon>
+          Manage as YAML
+        </button>
+      }
+      <button mat-stroked-button [routerLink]="backTo()">
+        <mat-icon>close</mat-icon>
+        Cancel
+      </button>
+      @if (!showYamlEditor) {
+        <button mat-raised-button color="primary"
+          [disabled]="form.invalid || saving"
+          (click)="save()">
+          @if (saving) {
+            <mat-spinner diameter="16" style="display:inline-block;margin-right:6px;"></mat-spinner>
+          }
+          @if (!saving) {
+            <mat-icon>save</mat-icon>
+          }
+          {{ isNew ? 'Create' : 'Save' }}
+        </button>
+      }
+    </div>
+  </div>
+
+  <!-- Loading -->
+  @if (loading) {
+    <div class="loading-state">
+      <mat-spinner diameter="40"></mat-spinner>
+      <span>Loading flow…</span>
+    </div>
+  }
+
+  <!-- Error -->
+  @if (loadError && !loading) {
+    <div class="error-state">
+      <mat-icon>error_outline</mat-icon>
+      <span>{{ loadError }}</span>
+      <button mat-stroked-button routerLink="/agents/manage">Back to list</button>
+    </div>
+  }
+
+  <!-- ── Per-flow YAML editor panel ── -->
+  @if (!loading && !loadError && showYamlEditor) {
+    <div class="flow-yaml-editor-panel">
+      <div class="flow-yaml-editor-header">
+        <div class="flow-yaml-editor-title">
+          <mat-icon>code</mat-icon>
+          <span>YAML — <code>{{ originalName }}</code></span>
+        </div>
+        <div class="flow-yaml-editor-actions">
+          <button mat-stroked-button (click)="closeYamlEditor()"
+            matTooltip="Discard changes and return to form">
+            <mat-icon>cancel</mat-icon>
+            Cancel
+          </button>
+          <button mat-raised-button color="primary"
+            (click)="saveFlowYaml()"
+            [disabled]="flowYamlSaving || flowYamlLoading"
+            matTooltip="Save this flow's YAML configuration">
+            @if (flowYamlSaving) {
+              <mat-spinner diameter="16" style="display:inline-block;margin-right:6px;"></mat-spinner>
+            }
+            @if (!flowYamlSaving) {
+              <mat-icon>save</mat-icon>
+            }
+            Save
+          </button>
+        </div>
+      </div>
+      <div class="flow-yaml-editor-hint">
+        Edit the YAML below and click <strong>Save</strong> to apply.
+        The <code>name</code> field is read-only — rename via the form instead.
+      </div>
+      <!-- Loading state -->
+      @if (flowYamlLoading) {
+        <div class="flow-yaml-loading">
+          <mat-spinner diameter="32"></mat-spinner>
+          <span>Loading YAML…</span>
+        </div>
+      }
+      <!-- Overlay editor (same pattern as agent list) -->
+      @if (!flowYamlLoading) {
+        <div class="yaml-editor-wrap">
+          <pre class="yaml-highlight" aria-hidden="true"
+          [innerHTML]="flowHighlightedYaml"></pre>
+          <textarea
+            class="yaml-textarea"
+            [(ngModel)]="flowYamlContent"
+            [ngModelOptions]="{standalone: true}"
+            (ngModelChange)="onFlowYamlChange()"
+            (scroll)="syncFlowYamlScroll($event)"
+            spellcheck="false"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="off"
+            rows="30"
+            placeholder="Loading YAML…"
+          ></textarea>
+        </div>
+      }
+      @if (flowYamlSaveError) {
+        <div class="flow-yaml-save-error">
+          <mat-icon>error</mat-icon>
+          {{ flowYamlSaveError }}
+        </div>
+      }
+    </div>
+  }
+
+  <!-- Form -->
+  @if (!loading && !loadError && !showYamlEditor) {
+    <form [formGroup]="form" (ngSubmit)="save()" class="edit-form">
+      <!-- Save error banner -->
+      @if (saveError) {
+        <div class="save-error">
+          <mat-icon>error</mat-icon>
+          {{ saveError }}
+        </div>
+      }
+      <!-- ── Section: Identity (always visible above tabs) ── -->
+      <div class="form-section identity-section">
+        <h2 class="section-title">
+          <mat-icon>badge</mat-icon>
+          Identity
+        </h2>
+        <div class="field-row">
+          <mat-form-field appearance="outline" class="field-name">
+            <mat-label>Flow Name</mat-label>
+            <input matInput id="flow-name" formControlName="name" aria-label="Flow Name" placeholder="e.g. loki-app-logs" autocomplete="off">
+            <mat-hint>Unique identifier. Use letters, numbers and hyphens.</mat-hint>
+            @if (form.get('name')?.hasError('required')) {
+              <mat-error>Name is required</mat-error>
+            }
+            @if (form.get('name')?.hasError('pattern')) {
+              <mat-error>Only letters, numbers and hyphens allowed (must start and end with a letter or number)</mat-error>
+            }
+          </mat-form-field>
+          <mat-slide-toggle formControlName="enabled" class="enabled-toggle">
+            {{ form.get('enabled')?.value ? 'Enabled' : 'Disabled' }}
+          </mat-slide-toggle>
+        </div>
+        <mat-form-field appearance="outline" class="field-full">
+          <mat-label>Description</mat-label>
+          <input matInput id="flow-description" formControlName="description" aria-label="Description" placeholder="Brief description of what this flow analyzes">
+        </mat-form-field>
+        <!-- ── Flow Color Picker ── -->
+        <div class="color-picker-row">
+          <label class="color-label" for="flowColor">Color</label>
+          <input type="color" id="flowColor" [value]="flowColorValue"
+            (input)="flowColorValue = $any($event.target).value"
+            class="color-picker-input">
+          <div class="color-presets">
+            @for (c of flowColorPresets; track c) {
+              <button type="button" class="color-preset"
+                [style.background]="c"
+                (click)="flowColorValue = c"
+                [class.active]="flowColorValue === c"
+              [matTooltip]="c"></button>
+            }
+          </div>
+          <span class="color-preview-label" [style.color]="flowColorValue">&#9679; Preview</span>
+        </div>
+        <!-- ── Flow Group Selector ── -->
+        <div class="group-selector-row">
+          <mat-form-field appearance="outline" class="field-group">
+            <mat-label>Flow Group</mat-label>
+            <mat-select formControlName="group" [placeholder]="'No Group'">
+              <mat-option [value]="null">-- No Group --</mat-option>
+              @for (g of availableGroups; track g) {
+                <mat-option [value]="g.name">
+                  <span class="group-option">
+                    <span class="group-color-dot" [style.background]="g.color || '#6366f1'"></span>
+                    {{ g.name }}
+                    @if (g.description) {
+                      <span class="group-desc"> — {{ g.description }}</span>
+                    }
+                  </span>
+                </mat-option>
+              }
+            </mat-select>
+            <mat-hint>Categorize this flow into a group for filtering.</mat-hint>
+          </mat-form-field>
+          <button type="button" mat-stroked-button class="create-group-btn"
+            (click)="openCreateGroupForm()"
+            matTooltip="Create a new flow group">
+            <mat-icon>add</mat-icon>
+            New Group
+          </button>
+        </div>
+        <!-- Inline create group form -->
+        @if (showCreateGroupForm) {
+          <div class="create-group-form">
+            <div class="create-group-header">
+              <mat-icon>group_work</mat-icon>
+              <span>Create New Group</span>
+            </div>
+            <div class="create-group-fields">
+              <mat-form-field appearance="outline" class="field-group-name">
+                <mat-label>Group Name</mat-label>
+                <input matInput id="newGroupName" aria-label="Group Name" [(ngModel)]="newGroupName" [ngModelOptions]="{standalone: true}"
+                  placeholder="e.g. GNOTHEIA" autocomplete="off">
+              </mat-form-field>
+              <mat-form-field appearance="outline" class="field-group-desc">
+                <mat-label>Description (optional)</mat-label>
+                <input matInput id="newGroupDescription" aria-label="Description" [(ngModel)]="newGroupDescription" [ngModelOptions]="{standalone: true}"
+                  placeholder="Brief description" autocomplete="off">
+              </mat-form-field>
+              <div class="color-picker-row">
+                <label class="color-label" for="newGroupColor">Color</label>
+                <input type="color" id="newGroupColor" [(ngModel)]="newGroupColor" [ngModelOptions]="{standalone: true}"
+                  class="color-picker-input">
+                <div class="color-presets">
+                  @for (c of ['#a78bfa','#22d3ee','#34d399','#fbbf24','#f87171','#818cf8','#fb7185','#4ade80']; track c) {
+                    <button type="button" class="color-preset"
+                      [style.background]="c" (click)="newGroupColor = c" [class.active]="newGroupColor === c"
+                    [matTooltip]="c"></button>
+                  }
+                </div>
+              </div>
+            </div>
+            @if (createGroupError) {
+              <div class="create-group-error">
+                <mat-icon>error</mat-icon>{{ createGroupError }}
+              </div>
+            }
+            <div class="create-group-actions">
+              <button type="button" mat-stroked-button (click)="cancelCreateGroup()">
+                <mat-icon>close</mat-icon>
+                Cancel
+              </button>
+              <button type="button" mat-raised-button color="primary"
+                [disabled]="creatingGroup || !newGroupName?.trim()"
+                (click)="saveNewGroup()">
+                @if (creatingGroup) {
+                  <mat-spinner diameter="16" style="display:inline-block;margin-right:6px;"></mat-spinner>
+                }
+                @if (!creatingGroup) {
+                  <mat-icon>check</mat-icon>
+                }
+                Create Group
+              </button>
+            </div>
+          </div>
+        }
+      </div>
+      <!-- ── Tab Container ── -->
+      <mat-tab-group class="edit-tabs" animationDuration="150ms">
+        <!-- ══════════════════════════════════════════════════════════════════════
+        TAB 1 – Flow Type
+        ══════════════════════════════════════════════════════════════════════ -->
+        <mat-tab>
+          <ng-template mat-tab-label>
+            <mat-icon class="tab-icon">category</mat-icon>
+            Flow Type
+          </ng-template>
+          <div class="tab-content">
+            <!-- Flow type selector cards -->
+            <div class="flow-type-selector">
+              <button type="button" class="flow-type-card"
+                [class.selected]="form.get('flowType')?.value === 'LLM'"
+                (click)="setFlowType('LLM')"
+                (keydown.enter)="setFlowType('LLM')">
+                <mat-icon class="flow-type-icon">psychology</mat-icon>
+                <div class="flow-type-info">
+                  <span class="flow-type-name">LLM</span>
+                  <span class="flow-type-desc">Send logs/metrics to AI for intelligent analysis. Works with LOKI, PROMETHEUS, TEMPO and OPENSEARCH sources.</span>
+                </div>
+                @if (form.get('flowType')?.value === 'LLM') {
+                  <mat-icon class="flow-type-check">check_circle</mat-icon>
+                }
+              </button>
+              <button type="button" class="flow-type-card"
+                [class.selected]="form.get('flowType')?.value === 'JUDGING'"
+                (click)="setFlowType('JUDGING')"
+                (keydown.enter)="setFlowType('JUDGING')">
+                <mat-icon class="flow-type-icon">balance</mat-icon>
+                <div class="flow-type-info">
+                  <span class="flow-type-name">JUDGING</span>
+                  <span class="flow-type-desc">Evaluate LLM outputs with verifier and judgment models. Supports LLM_LOG source only.</span>
+                </div>
+                @if (form.get('flowType')?.value === 'JUDGING') {
+                  <mat-icon class="flow-type-check">check_circle</mat-icon>
+                }
+              </button>
+              <button type="button" class="flow-type-card"
+                [class.selected]="form.get('flowType')?.value === 'LLM_LOG_JS'"
+                (click)="setFlowType('LLM_LOG_JS')"
+                (keydown.enter)="setFlowType('LLM_LOG_JS')">
+                <mat-icon class="flow-type-icon">data_object</mat-icon>
+                <div class="flow-type-info">
+                  <span class="flow-type-name">LLM_LOG_JS</span>
+                  <span class="flow-type-desc">Evaluate LLM request/response pairs using a custom JavaScript script. SQL filter + JS analysis. LLM_LOG source only.</span>
+                </div>
+                @if (form.get('flowType')?.value === 'LLM_LOG_JS') {
+                  <mat-icon class="flow-type-check">check_circle</mat-icon>
+                }
+              </button>
+              <button type="button" class="flow-type-card"
+                [class.selected]="form.get('flowType')?.value === 'REGEX'"
+                (click)="setFlowType('REGEX')"
+                (keydown.enter)="setFlowType('REGEX')">
+                <mat-icon class="flow-type-icon">manage_search</mat-icon>
+                <div class="flow-type-info">
+                  <span class="flow-type-name">REGEX</span>
+                  <span class="flow-type-desc">Apply pre-configured regex patterns to log lines. Fast, no LLM call. LOKI source only.</span>
+                </div>
+                @if (form.get('flowType')?.value === 'REGEX') {
+                  <mat-icon class="flow-type-check">check_circle</mat-icon>
+                }
+              </button>
+              <button type="button" class="flow-type-card"
+                [class.selected]="form.get('flowType')?.value === 'CONDITION'"
+                (click)="setFlowType('CONDITION')"
+                (keydown.enter)="setFlowType('CONDITION')">
+                <mat-icon class="flow-type-icon">rule</mat-icon>
+                <div class="flow-type-info">
+                  <span class="flow-type-name">CONDITION</span>
+                  <span class="flow-type-desc">Evaluate AND/OR metric thresholds. Raises HIT and writes to Loki. PROMETHEUS source only.</span>
+                </div>
+                @if (form.get('flowType')?.value === 'CONDITION') {
+                  <mat-icon class="flow-type-check">check_circle</mat-icon>
+                }
+              </button>
+              <button type="button" class="flow-type-card flow-type-card-js"
+                [class.selected]="form.get('flowType')?.value === 'JS'"
+                (click)="setFlowType('JS')"
+                (keydown.enter)="setFlowType('JS')">
+                <mat-icon class="flow-type-icon">code</mat-icon>
+                <div class="flow-type-info">
+                  <span class="flow-type-name">JavaScript</span>
+                  <span class="flow-type-desc">Deterministic analysis via a custom JavaScript script. No LLM call – zero cost, fully reproducible. Works with all sources.</span>
+                </div>
+                @if (form.get('flowType')?.value === 'JS') {
+                  <mat-icon class="flow-type-check">check_circle</mat-icon>
+                }
+              </button>
+            </div>
+            <mat-divider style="margin: 20px 0;"></mat-divider>
+            <!-- ── LLM Model & Prompt (only for LLM flow type) ── -->
+            @if (form.get('flowType')?.value === 'LLM') {
+              <div>
+                <h2 class="section-title">
+                  <mat-icon>psychology</mat-icon>
+                  LLM Model &amp; Prompt
+                  <button type="button" mat-icon-button
+                    matTooltip="Reset to default prompt template"
+                    (click)="resetPrompt()" class="reset-btn">
+                    <mat-icon>restart_alt</mat-icon>
+                  </button>
+                </h2>
+                <!-- Per-flow LLM model override -->
+                <div class="model-override-section">
+                  <mat-form-field appearance="outline" class="field-model">
+                    <mat-label>LLM Model Override</mat-label>
+                    <mat-select formControlName="llmModel">
+                      <mat-option [value]="null">
+                        <span class="model-option-global">
+                          <mat-icon style="font-size:16px;height:16px;width:16px;vertical-align:middle;margin-right:6px;">public</mat-icon>
+                          Use global active model
+                          @if (globalActiveModel) {
+                            <span class="model-option-active"> ({{ globalActiveModel }})</span>
+                          }
+                        </span>
+                      </mat-option>
+                      @for (m of availableModels; track m) {
+                        <mat-option [value]="m">
+                          <span class="model-option-item">
+                            <mat-icon style="font-size:16px;height:16px;width:16px;vertical-align:middle;margin-right:6px;">smart_toy</mat-icon>
+                            {{ m }}
+                          </span>
+                        </mat-option>
+                      }
+                    </mat-select>
+                    <mat-hint>
+                      When set, this flow always uses the selected model.
+                      Falls back to global active model if the selected model is DOWN.
+                    </mat-hint>
+                  </mat-form-field>
+                  @if (selectedLlmModel) {
+                    <div class="model-override-info">
+                      <mat-icon>info</mat-icon>
+                      This flow will use <strong>{{ selectedLlmModel }}</strong> instead of the global active model.
+                      If it goes DOWN, the system automatically falls back to the global active model.
+                    </div>
+                  }
+                  @if (!selectedLlmModel) {
+                    <div class="model-override-info model-override-global">
+                      <mat-icon>public</mat-icon>
+                      This flow uses the <strong>global active model</strong>
+                      @if (globalActiveModel) {
+                        <span> (currently <strong>{{ globalActiveModel }}</strong>)</span>
+                        }.
+                        Changes to the global model will affect this flow.
+                      </div>
+                    }
+                  </div>
+                  <mat-divider style="margin: 16px 0;"></mat-divider>
+                  <div class="prompt-hint">
+                    @if (form.get('source')?.value === 'LOKI') {
+                      Use placeholders: <code>&#123;from&#125;</code> (window start), <code>&#123;to&#125;</code> (window end), <code>&#123;logs&#125;</code> (log content).
+                    }
+                    @if (form.get('source')?.value === 'PROMETHEUS') {
+                      Use placeholders: <code>&#123;from&#125;</code> (window start), <code>&#123;to&#125;</code> (window end), <code>&#123;metrics&#125;</code> (metric snapshot).
+                    }
+                    @if (form.get('source')?.value === 'OPENSEARCH') {
+                      Use placeholders: <code>&#123;from&#125;</code> (window start), <code>&#123;to&#125;</code> (window end), <code>&#123;logs&#125;</code> (matching documents).
+                    }
+                    @if (form.get('source')?.value === 'TEMPO') {
+                      Use placeholders: <code>&#123;from&#125;</code> (window start), <code>&#123;to&#125;</code> (window end), <code>&#123;traces&#125;</code> (trace content).
+                      @if (form.get('tempoSpanFilter')?.value) {
+                        <span>
+                          Span filter active: only spans matching <strong>{{ form.get('tempoSpanFilter')?.value }}</strong> will be included.
+                        </span>
+                      }
+                    }
+                    @if (form.get('source')?.value === 'LLM_LOG') {
+                      Use placeholders: <code>&#123;from&#125;</code> (window start), <code>&#123;to&#125;</code> (window end), <code>&#123;data&#125;</code> (LLM log data).
+                    }
+                    The LLM must respond with JSON containing <code>status</code>, <code>summary</code>, and <code>findings</code>.
+                  </div>
+                  <mat-form-field appearance="outline" class="field-full">
+                    <mat-label>Prompt Template</mat-label>
+                    <textarea matInput id="llm-prompt-template" formControlName="prompt"
+                      rows="20" aria-label="Prompt Template"
+                      class="mono-input prompt-textarea"
+                    placeholder="Enter your LLM prompt template…"></textarea>
+                    <mat-hint>{{ promptLength | number }} characters</mat-hint>
+                    @if (form.get('prompt')?.hasError('required')) {
+                      <mat-error>Prompt is required</mat-error>
+                    }
+                  </mat-form-field>
+                </div>
+              }
+              <!-- ── Judgment Configuration (only for JUDGING flow type) ── -->
+              @if (form.get('flowType')?.value === 'JUDGING') {
+                <div>
+                  <h2 class="section-title">
+                    <mat-icon>balance</mat-icon>
+                    Judgment Configuration
+                  </h2>
+                  <div class="judgment-hint">
+                    Configure verifier and judgment models for evaluating LLM responses.
+                  </div>
+                  <div class="field-row">
+                    <mat-form-field appearance="outline" class="field-number">
+                      <mat-label>Judgment Limit</mat-label>
+                      <input matInput id="judgment-limit" type="number" formControlName="judgmentLimit" aria-label="Judgment Limit" min="1" max="100" value="5">
+                      <mat-hint>Maximum number of items to evaluate per cycle</mat-hint>
+                      @if (form.get('judgmentLimit')?.hasError('required')) {
+                        <mat-error>Required</mat-error>
+                      }
+                      @if (form.get('judgmentLimit')?.hasError('min')) {
+                        <mat-error>Minimum 1</mat-error>
+                      }
+                    </mat-form-field>
+                    <mat-form-field appearance="outline" style="width:140px;flex-shrink:0;">
+                      <mat-label>Lookback (days)</mat-label>
+                      <input matInput type="number" id="judging-lookback-days" formControlName="sqlLookbackDays"
+                        aria-label="Lookback days" min="1" max="365">
+                      <mat-hint>Days back to search</mat-hint>
+                      @if (form.get('sqlLookbackDays')?.hasError('min')) {
+                        <mat-error>Min 1</mat-error>
+                      }
+                      @if (form.get('sqlLookbackDays')?.hasError('max')) {
+                        <mat-error>Max 365</mat-error>
+                      }
+                    </mat-form-field>
+                  </div>
+                  <!-- SQL filter -->
+                  <div class="sql-filter-row">
+                    <mat-form-field appearance="outline" class="field-full">
+                      <mat-label>SQL Filter (WHERE clause, optional)</mat-label>
+                      <input matInput id="judging-sql-filter" formControlName="sqlQuery" aria-label="SQL Filter (WHERE clause, optional)"
+                        placeholder="model_group = 'Gemma4-31b'"
+                        autocomplete="off" class="mono-input">
+                      <mat-hint>
+                        Optional SQL WHERE clause applied when fetching random LLM log entries from <code>orbit_llm_logs</code>.
+                        Example: <code>model_group = 'Gemma4-31b'</code> or <code>model LIKE '%gemma%'</code>.
+                        Available columns: <code>model</code>, <code>model_id</code>, <code>model_group</code>,
+                        <code>key_alias</code>, <code>team_alias</code>, <code>status</code>, <code>call_type</code>.
+                        Leave blank to sample from all recent records.
+                        Errors shown below the button: forbidden keyword (<code>;</code> <code>--</code> <code>DROP</code> <code>DELETE</code> <code>INSERT</code> <code>UPDATE</code> <code>TRUNCATE</code>),
+                        invalid SQL syntax, or no matching row found.
+                      </mat-hint>
+                    </mat-form-field>
+                    <button type="button" mat-stroked-button
+                      class="execute-query-btn"
+                      [disabled]="llmLogSampleFetching"
+                      (click)="fetchLlmLogSample()"
+                      matTooltip="Fetch one matching row to verify the filter returns results">
+                      @if (llmLogSampleFetching) {
+                        <mat-spinner diameter="16" style="display:inline-block;margin-right:6px;"></mat-spinner>
+                      }
+                      @if (!llmLogSampleFetching) {
+                        <mat-icon>play_arrow</mat-icon>
+                      }
+                      Test Filter
+                    </button>
+                  </div>
+                  @if (llmLogSampleInfo && !llmLogSampleFetching) {
+                    <div class="sql-sample-info">
+                      <mat-icon style="font-size:15px;height:15px;width:15px;vertical-align:middle;">check_circle</mat-icon>
+                      Sample found — {{ llmLogSampleInfo }}
+                    </div>
+                  }
+                  @if (llmLogSampleError && !llmLogSampleFetching) {
+                    <div class="sql-sample-error">
+                      <mat-icon style="font-size:15px;height:15px;width:15px;vertical-align:middle;">error_outline</mat-icon>
+                      {{ llmLogSampleError }}
+                    </div>
+                  }
+                  @if (llmLogExecutedSql && !llmLogSampleFetching) {
+                    <div class="sql-executed-block">
+                      <span class="sql-executed-label">Executed SQL:</span>
+                      <pre class="sql-executed-pre">{{ llmLogExecutedSql }}</pre>
+                    </div>
+                  }
+                  <div class="model-override-section">
+                    <mat-form-field appearance="outline" class="field-model">
+                      <mat-label>Verifier Model</mat-label>
+                      <mat-select formControlName="verifierModel">
+                        <mat-option [value]="null">
+                          <span class="model-option-global">
+                            Use global active model
+                            @if (globalActiveModel) {
+                              <span class="model-option-active"> ({{ globalActiveModel }})</span>
+                            }
+                          </span>
+                        </mat-option>
+                        @for (m of availableModels; track m) {
+                          <mat-option [value]="m">
+                            <span class="model-option-item">{{ m }}</span>
+                          </mat-option>
+                        }
+                      </mat-select>
+                      <mat-hint>
+                        The model used to produce a reference response for verification.
+                        Falls back to global active model if the selected model is DOWN.
+                      </mat-hint>
+                    </mat-form-field>
+                    @if (selectedVerifierModel) {
+                      <div class="model-override-info">
+                        <mat-icon>info</mat-icon>
+                        This flow will use <strong>{{ selectedVerifierModel }}</strong> as the verifier model.
+                        If it goes DOWN, the system automatically falls back to the global active model.
+                      </div>
+                    }
+                    @if (!selectedVerifierModel) {
+                      <div class="model-override-info model-override-global">
+                        <mat-icon>public</mat-icon>
+                        This flow uses the <strong>global active model</strong>
+                        @if (globalActiveModel) {
+                          <span> (currently <strong>{{ globalActiveModel }}</strong>)</span>
+                          } as verifier.
+                          Changes to the global model will affect this flow.
+                        </div>
+                      }
+                    </div>
+                    <mat-divider style="margin: 20px 0;"></mat-divider>
+                    <!-- Verifier prompt -->
+                    <h3 class="section-sub-title" style="margin-bottom:8px;">
+                      <mat-icon>send</mat-icon>
+                      Verifier Prompt
+                      <button type="button" mat-icon-button
+                        matTooltip="Reset to default verifier prompt"
+                        (click)="form.patchValue({ verifierPrompt: defaultVerifierPrompt })"
+                        class="reset-btn">
+                        <mat-icon>restart_alt</mat-icon>
+                      </button>
+                    </h3>
+                    <div class="prompt-hint">
+                      Sent to the <strong>verifier model</strong> for each LLM log entry.
+                      Placeholder: <code>&#123;request&#125;</code> — the original messages JSON from the log.
+                    </div>
+                    <mat-form-field appearance="outline" class="field-full">
+                      <mat-label>Verifier Prompt Template</mat-label>
+                      <textarea matInput id="verifier-prompt-template" formControlName="verifierPrompt"
+                        rows="8" aria-label="Verifier Prompt Template"
+                        class="mono-input prompt-textarea"
+                      placeholder="Enter verifier prompt template…"></textarea>
+                      <mat-hint>{{ verifierPromptLength | number }} characters</mat-hint>
+                    </mat-form-field>
+                    <mat-divider style="margin: 20px 0;"></mat-divider>
+                    <!-- Judgment mode switch -->
+                    <h3 class="section-sub-title" style="margin-bottom:8px;">
+                      <mat-icon>compare_arrows</mat-icon>
+                      Judgment Mode
+                    </h3>
+                    <div class="prompt-hint" style="margin-bottom:12px;">
+                      Choose how to judge the original model response against the verifier model response.
+                      <strong>LLM Judgment</strong> uses a second LLM call with a prompt.
+                      <strong>JS Judgment</strong> uses a deterministic JavaScript script — no additional LLM call.
+                    </div>
+                    <mat-radio-group formControlName="judgmentMode" class="comparison-mode-radio-group" (change)="onJudgmentModeChange($event.value)">
+                      <mat-radio-button value="LLM">
+                        <span class="comparison-mode-radio-label">
+                          <mat-icon style="font-size:18px;height:18px;width:18px;vertical-align:middle;margin-right:4px;">psychology</mat-icon>
+                          LLM Judgment
+                        </span>
+                        <span class="comparison-mode-radio-desc">Use an LLM model + prompt to evaluate semantic similarity</span>
+                      </mat-radio-button>
+                      <mat-radio-button value="JS" style="margin-top:8px;">
+                        <span class="comparison-mode-radio-label">
+                          <mat-icon style="font-size:18px;height:18px;width:18px;vertical-align:middle;margin-right:4px;">javascript</mat-icon>
+                          JS Judgment
+                        </span>
+                        <span class="comparison-mode-radio-desc">Use a deterministic JavaScript script — fast, no LLM cost</span>
+                      </mat-radio-button>
+                    </mat-radio-group>
+                    <!-- LLM Judgment options section (visible only in LLM judgment mode) -->
+                    @if (form.get('judgmentMode')?.value === 'LLM') {
+                      <div style="margin-top:16px;">
+                        <div class="model-override-section">
+                          <mat-form-field appearance="outline" class="field-model">
+                            <mat-label>Judgment Model (optional)</mat-label>
+                            <mat-select formControlName="judgmentModel">
+                              <mat-option [value]="null">
+                                <span class="model-option-global">Use verifier model</span>
+                              </mat-option>
+                              @for (m of availableModels; track m) {
+                                <mat-option [value]="m">
+                                  <span class="model-option-item">{{ m }}</span>
+                                </mat-option>
+                              }
+                            </mat-select>
+                            <mat-hint>
+                              Optional separate model for the judgment step.
+                              When blank, the verifier model is used for both steps.
+                            </mat-hint>
+                          </mat-form-field>
+                          @if (selectedJudgmentModel) {
+                            <div class="model-override-info">
+                              <mat-icon>info</mat-icon>
+                              <strong>{{ selectedJudgmentModel }}</strong> will be used for the judgment step.
+                            </div>
+                          }
+                          @if (!selectedJudgmentModel) {
+                            <div class="model-override-info model-override-global">
+                              <mat-icon>public</mat-icon>
+                              The <strong>verifier model</strong> will also handle the judgment step.
+                            </div>
+                          }
+                        </div>
+                        <!-- Judgment prompt -->
+                        <h3 class="section-sub-title" style="margin-top:20px;margin-bottom:8px;">
+                          <mat-icon>chat</mat-icon>
+                          Judgment Prompt
+                          <button type="button" mat-icon-button
+                            matTooltip="Reset to default judgment prompt"
+                            (click)="form.patchValue({ judgmentPrompt: defaultJudgmentPrompt })"
+                            class="reset-btn">
+                            <mat-icon>restart_alt</mat-icon>
+                          </button>
+                        </h3>
+                        <div class="prompt-hint">
+                          Sent to evaluate similarity between the original and verifier responses.
+                          Placeholders: <code>&#123;request&#125;</code>, <code>&#123;originalResponse&#125;</code>,
+                          <code>&#123;verifierResponse&#125;</code>, <code>&#123;caseIndex&#125;</code>.
+                          Must return JSON with <code>similarity_percentage</code> (0–100) and <code>judgment</code> (<code>"OK"</code> or <code>"FAILURE"</code>).
+                        </div>
+                        <mat-form-field appearance="outline" class="field-full">
+                          <mat-label>Judgment Prompt Template</mat-label>
+                          <textarea matInput id="judgment-prompt-template" formControlName="judgmentPrompt"
+                            rows="12" aria-label="Judgment Prompt Template"
+                            class="mono-input prompt-textarea"
+                          placeholder="Enter judgment prompt template…"></textarea>
+                          <mat-hint>{{ judgmentPromptLength | number }} characters</mat-hint>
+                        </mat-form-field>
+                        <!-- ── LLM Judgment Test Panel ── -->
+                        <mat-divider style="margin: 24px 0;"></mat-divider>
+                        <div class="js-test-panel">
+                          <div class="js-test-panel-header">
+                            <mat-icon>science</mat-icon>
+                            <span>Test LLM Judgment</span>
+                            <span class="js-test-panel-desc">
+                              Provide sample model outputs to test the full verifier → judgment flow.
+                            </span>
+                          </div>
+                          <!-- origModelOutput input -->
+                          <div class="js-test-editor-block">
+                            <div class="js-test-editor-label">
+                              <mat-icon>article</mat-icon>
+                              <code>origModelOutput</code> — original model response text
+                              @if (llmJudgementOrigOutputAutoFilled) {
+                                <span class="auto-filled-badge">
+                                  <mat-icon style="font-size:13px;height:13px;width:13px;vertical-align:middle;">auto_fix_high</mat-icon>
+                                  auto-filled from sample
+                                </span>
+                              }
+                            </div>
+                            <textarea class="comparison-js-test-textarea mono-input"
+                              rows="5"
+                              aria-label="Original model response text"
+                              placeholder="Paste the original model response text here…"
+                              [(ngModel)]="llmJudgementOrigOutput"
+                              (ngModelChange)="llmJudgementOrigOutputAutoFilled = false"
+                            [ngModelOptions]="{standalone: true}"></textarea>
+                          </div>
+                          <!-- verifierModelOutput input + Verifier Test button -->
+                          <div class="js-test-editor-block" style="margin-top:12px;">
+                            <div class="js-test-editor-label">
+                              <mat-icon>psychology</mat-icon>
+                              <code>verifierModelOutput</code> — verifier model response text
+                              @if (llmJudgementVerifierOutputAutoFilled) {
+                                <span class="auto-filled-badge">
+                                  <mat-icon style="font-size:13px;height:13px;width:13px;vertical-align:middle;">auto_fix_high</mat-icon>
+                                  auto-filled from verifier
+                                </span>
+                              }
+                            </div>
+                            <!-- Verifier Test action bar — visible when origModelOutput is populated -->
+                            @if (llmJudgementOrigOutput) {
+                              <div class="judgement-test-actions">
+                                <!-- Run button (idle state) -->
+                                @if (!verifierTestRunning) {
+                                  <button type="button" mat-stroked-button
+                                    [disabled]="!llmLogJsRequestJson"
+                                    (click)="runLlmJudgementVerifierTest()"
+                                    matTooltip="Send the verifier prompt to the configured LLM model and populate this field with the response">
+                                    <mat-icon>smart_toy</mat-icon>
+                                    Verifier Test
+                                  </button>
+                                }
+                                <!-- Running state: cancel button + status line -->
+                                @if (verifierTestRunning) {
+                                  <button type="button" mat-stroked-button color="warn"
+                                    (click)="cancelVerifierTest()"
+                                    matTooltip="Cancel the in-flight LLM call">
+                                    <mat-spinner diameter="16" style="display:inline-block;margin-right:6px;"></mat-spinner>
+                                    Cancel
+                                  </button>
+                                  <span class="judgement-running-status">
+                                    Calling <strong>{{ verifierTestModel }}</strong> — waiting for response…
+                                    <span class="judgement-elapsed">{{ verifierTestElapsed }}s</span>
+                                  </span>
+                                }
+                                <!-- View Prompt button — visible once a prompt has been built -->
+                                @if (verifierTestPrompt) {
+                                  <button type="button" mat-icon-button
+                                    (click)="toggleVerifierPrompt()"
+                                    [class.prompt-preview-active]="verifierPromptVisible"
+                                    matTooltip="View the prompt sent to the verifier model">
+                                    <mat-icon>visibility</mat-icon>
+                                  </button>
+                                }
+                                @if (!llmLogJsRequestJson && !verifierTestRunning) {
+                                  <span class="judgement-test-hint">
+                                    Run <strong>Test Filter</strong> first to load a sample request
+                                  </span>
+                                }
+                                @if (verifierTestError && !verifierTestRunning) {
+                                  <span class="judgement-test-error">
+                                    <mat-icon style="font-size:15px;height:15px;width:15px;vertical-align:middle;">error_outline</mat-icon>
+                                    {{ verifierTestError }}
+                                  </span>
+                                }
+                              </div>
+                            }
+                            <!-- Prompt preview overlay (shared with JS mode) -->
+                            @if (verifierPromptVisible && verifierTestPrompt) {
+                              <div class="judgement-prompt-overlay">
+                                <div class="judgement-prompt-overlay-header">
+                                  <span class="judgement-prompt-overlay-title">
+                                    <mat-icon style="font-size:16px;height:16px;width:16px;vertical-align:middle;">article</mat-icon>
+                                    Prompt sent to <strong>{{ verifierTestModel }}</strong>
+                                    <span class="judgement-prompt-char-count">({{ verifierTestPrompt.length | number }} chars)</span>
+                                  </span>
+                                  <div class="judgement-prompt-overlay-actions">
+                                    <button type="button" mat-icon-button
+                                      (click)="copyVerifierPrompt()"
+                                      matTooltip="Copy prompt to clipboard">
+                                      <mat-icon>content_copy</mat-icon>
+                                    </button>
+                                    <button type="button" mat-icon-button
+                                      (click)="toggleVerifierPrompt()"
+                                      matTooltip="Close">
+                                      <mat-icon>close</mat-icon>
+                                    </button>
+                                  </div>
+                                </div>
+                                <pre class="judgement-prompt-overlay-body">{{ verifierTestPrompt }}</pre>
+                              </div>
+                            }
+                            <textarea class="comparison-js-test-textarea mono-input"
+                              rows="5"
+                              aria-label="Verifier model response text"
+                              placeholder="Paste the verifier model response text here…"
+                              [(ngModel)]="llmJudgementVerifierOutput"
+                              (ngModelChange)="llmJudgementVerifierOutputAutoFilled = false"
+                            [ngModelOptions]="{standalone: true}"></textarea>
+                          </div>
+                          <!-- LLM Judgement Test action bar -->
+                          <div class="js-test-actions" style="margin-top:16px;">
+                            <button type="button" mat-raised-button color="accent"
+                              [disabled]="!llmJudgementVerifierOutput || !llmJudgementVerifierOutput.trim() || llmJudgementTestRunning"
+                              (click)="runLlmJudgementTest()"
+                              matTooltip="Send the judgment prompt to the LLM with original and verifier responses">
+                              @if (llmJudgementTestRunning) {
+                                <mat-spinner diameter="16" style="display:inline-block;margin-right:6px;"></mat-spinner>
+                              }
+                              @if (!llmJudgementTestRunning) {
+                                <mat-icon>gavel</mat-icon>
+                              }
+                              LLM Judgement Test
+                            </button>
+                            @if (llmJudgementTestRunning) {
+                              <button type="button" mat-stroked-button color="warn"
+                                (click)="cancelLlmJudgementTest()"
+                                matTooltip="Cancel the in-flight judgment LLM call">
+                                <mat-spinner diameter="16" style="display:inline-block;margin-right:6px;"></mat-spinner>
+                                Cancel
+                              </button>
+                            }
+                            @if (llmJudgementTestResult || llmJudgementTestError) {
+                              <button type="button" mat-stroked-button
+                                (click)="clearLlmJudgementTest()">
+                                <mat-icon>clear</mat-icon>
+                                Clear
+                              </button>
+                            }
+                            @if (llmJudgementTestRunning) {
+                              <span class="judgement-running-status">
+                                Calling <strong>{{ llmJudgementTestModel }}</strong> — waiting for response…
+                                <span class="judgement-elapsed">{{ llmJudgementTestElapsed }}s</span>
+                              </span>
+                            }
+                            @if (!llmJudgementVerifierOutput?.trim() && !llmJudgementTestRunning) {
+                              <span class="judgement-test-hint"
+                                >
+                                Run <strong>Verifier Test</strong> first to populate the verifier output
+                              </span>
+                            }
+                          </div>
+                          <!-- LLM Judgement Test output panel -->
+                          @if (llmJudgementTestResult || llmJudgementTestError || llmJudgementTestRunning) {
+                            <div class="js-test-editor-block"
+                              style="margin-top:12px;">
+                              <div class="js-test-editor-label">
+                                <mat-icon>output</mat-icon>
+                                Output
+                                @if (llmJudgementTestResult && llmJudgementTestResult.judgment === 'OK') {
+                                  <span class="js-test-status-badge js-test-status-ok"
+                                    >
+                                    <mat-icon style="font-size:14px;height:14px;width:14px;">check_circle</mat-icon>
+                                    OK
+                                  </span>
+                                }
+                                @if (llmJudgementTestResult && llmJudgementTestResult.judgment === 'FAILURE') {
+                                  <span class="js-test-status-badge js-test-status-anomaly"
+                                    >
+                                    <mat-icon style="font-size:14px;height:14px;width:14px;">warning</mat-icon>
+                                    FAILURE
+                                  </span>
+                                }
+                                @if (llmJudgementTestError) {
+                                  <span class="js-test-status-badge js-test-status-error"
+                                    >
+                                    <mat-icon style="font-size:14px;height:14px;width:14px;">error</mat-icon>
+                                    ERROR
+                                  </span>
+                                }
+                              </div>
+                              <div class="js-test-output-box">
+                                @if (llmJudgementTestError) {
+                                  <div class="js-test-error">
+                                    <mat-icon>error_outline</mat-icon>
+                                    <pre>{{ llmJudgementTestError }}</pre>
+                                  </div>
+                                }
+                                @if (llmJudgementTestResult && !llmJudgementTestError) {
+                                  <div class="js-test-result">
+                                    <div class="js-test-result-summary">
+                                      <strong>Similarity:</strong> {{ llmJudgementTestResult.similarity_percentage }}% —
+                                      <strong>Judgment:</strong> {{ llmJudgementTestResult.judgment }}
+                                      @if (llmJudgementTestResult.modelUsed) {
+                                        <span style="margin-left:8px;opacity:0.65;font-size:12px;">
+                                          via {{ llmJudgementTestResult.modelUsed }}
+                                        </span>
+                                      }
+                                    </div>
+                                    @if (llmJudgementTestResult.reason) {
+                                      <div class="js-test-result-summary">
+                                        <strong>Reason:</strong> {{ llmJudgementTestResult.reason }}
+                                      </div>
+                                    }
+                                    @if (llmJudgementTestResult.rawOutput) {
+                                      <details class="js-test-raw-output">
+                                        <summary>Raw output</summary>
+                                        <pre>{{ llmJudgementTestResult.rawOutput }}</pre>
+                                      </details>
+                                    }
+                                  </div>
+                                }
+                                @if (llmJudgementTestRunning) {
+                                  <div class="js-test-loading">
+                                    <mat-spinner diameter="24"></mat-spinner>
+                                    <span>Calling judgment model…</span>
+                                  </div>
+                                }
+                              </div>
+                            </div>
+                          }
+                        </div>
+                      </div>
+                    }
+                    <!-- JS Judgment options (visible in JS judgment mode) -->
+                    @if (form.get('judgmentMode')?.value === 'JS') {
+                      <div style="margin-top:16px;">
+                        <div class="js-script-hint">
+                          <p>
+                            The script receives two plain string variables and must return an object.
+                          </p>
+                          <ul style="margin: 4px 0 8px 0; padding-left: 20px;">
+                            <li><code>origModelOutput</code> — original response text from the LLM log</li>
+                            <li><code>verifierModelOutput</code> — verifier model's response text</li>
+                          </ul>
+                          <p>
+                            The script must <strong>return</strong> an object with:
+                          </p>
+                          <ul style="margin: 4px 0 8px 0; padding-left: 20px;">
+                            <li><code>similarity_percentage</code> — number 0–100 (≥ 95 is treated as OK)</li>
+                            <li><code>judgment</code> — <code>"OK"</code> or <code>"FAILURE"</code></li>
+                            <li><code>summary</code> — brief human-readable result (shown in results UI)</li>
+                            <li><code>findings</code> — optional array of <code>&#123; severity, description, evidence &#125;</code></li>
+                          </ul>
+                        </div>
+                        <div class="js-editor-container">
+                          <div class="js-editor-header">
+                            <mat-icon>javascript</mat-icon>
+                            <span>Judgment Script</span>
+                            <span class="js-editor-badge">JavaScript</span>
+                            <button type="button" mat-icon-button
+                              matTooltip="Reset to default judgment script"
+                              (click)="comparisonScriptValue = defaultJudgmentScript; form.patchValue({ judgmentScript: defaultJudgmentScript })"
+                              class="reset-btn" style="margin-left:auto;">
+                              <mat-icon>restart_alt</mat-icon>
+                            </button>
+                          </div>
+                          <app-monaco-editor
+                            language="javascript"
+                            [value]="comparisonScriptValue"
+                            [height]="420"
+                            (valueChange)="onComparisonScriptChange($event)">
+                          </app-monaco-editor>
+                        </div>
+                        <mat-divider style="margin: 24px 0;"></mat-divider>
+                        <!-- Comparison JS Test Panel -->
+                        <div class="js-test-panel">
+                          <div class="js-test-panel-header">
+                            <mat-icon>science</mat-icon>
+                            <span>Test Script</span>
+                            <span class="js-test-panel-desc">
+                              Provide sample model output strings to preview the script result.
+                            </span>
+                          </div>
+                          <!-- origModelOutput input -->
+                          <div class="js-test-editor-block">
+                            <div class="js-test-editor-label">
+                              <mat-icon>article</mat-icon>
+                              <code>origModelOutput</code> — original model response text
+                              @if (comparisonJsOrigOutputAutoFilled) {
+                                <span class="auto-filled-badge">
+                                  <mat-icon style="font-size:13px;height:13px;width:13px;vertical-align:middle;">auto_fix_high</mat-icon>
+                                  auto-filled from sample
+                                </span>
+                              }
+                            </div>
+                            <textarea class="comparison-js-test-textarea mono-input"
+                              rows="5"
+                              aria-label="Original model response text"
+                              placeholder="Paste the original model response text here…"
+                              [(ngModel)]="comparisonJsOrigOutput"
+                              (ngModelChange)="comparisonJsOrigOutputAutoFilled = false"
+                            [ngModelOptions]="{standalone: true}"></textarea>
+                          </div>
+                          <!-- verifierModelOutput input -->
+                          <div class="js-test-editor-block" style="margin-top:12px;">
+                            <div class="js-test-editor-label">
+                              <mat-icon>psychology</mat-icon>
+                              <code>verifierModelOutput</code> — verifier model response text
+                              @if (comparisonJsJudgmentOutputAutoFilled) {
+                                <span class="auto-filled-badge">
+                                  <mat-icon style="font-size:13px;height:13px;width:13px;vertical-align:middle;">auto_fix_high</mat-icon>
+                                  auto-filled from verifier
+                                </span>
+                              }
+                            </div>
+                            <!-- Verifier Test button — visible when origModelOutput is populated -->
+                            @if (comparisonJsOrigOutput) {
+                              <div class="judgement-test-actions">
+                                <!-- Run button (idle state) -->
+                                @if (!verifierTestRunning) {
+                                  <button type="button" mat-stroked-button
+                                    [disabled]="!llmLogJsRequestJson"
+                                    (click)="runVerifierTest()"
+                                    matTooltip="Send the verifier prompt to the configured LLM model and populate this field with the response">
+                                    <mat-icon>smart_toy</mat-icon>
+                                    Verifier Test
+                                  </button>
+                                }
+                                <!-- Running state: cancel button + status line -->
+                                @if (verifierTestRunning) {
+                                  <button type="button" mat-stroked-button color="warn"
+                                    (click)="cancelVerifierTest()"
+                                    matTooltip="Cancel the in-flight LLM call">
+                                    <mat-spinner diameter="16" style="display:inline-block;margin-right:6px;"></mat-spinner>
+                                    Cancel
+                                  </button>
+                                  <span class="judgement-running-status">
+                                    Calling <strong>{{ verifierTestModel }}</strong> — waiting for response…
+                                    <span class="judgement-elapsed">{{ verifierTestElapsed }}s</span>
+                                  </span>
+                                }
+                                <!-- View Prompt button — always visible once a prompt has been built -->
+                                @if (verifierTestPrompt) {
+                                  <button type="button" mat-icon-button
+                                    (click)="toggleVerifierPrompt()"
+                                    [class.prompt-preview-active]="verifierPromptVisible"
+                                    matTooltip="View the prompt sent to the verifier model">
+                                    <mat-icon>visibility</mat-icon>
+                                  </button>
+                                }
+                                @if (!llmLogJsRequestJson && !verifierTestRunning) {
+                                  <span class="judgement-test-hint">
+                                    Run <strong>Test Filter</strong> first to load a sample request
+                                  </span>
+                                }
+                                @if (verifierTestError && !verifierTestRunning) {
+                                  <span class="judgement-test-error">
+                                    <mat-icon style="font-size:15px;height:15px;width:15px;vertical-align:middle;">error_outline</mat-icon>
+                                    {{ verifierTestError }}
+                                  </span>
+                                }
+                              </div>
+                            }
+                            <!-- Prompt preview overlay -->
+                            @if (verifierPromptVisible && verifierTestPrompt) {
+                              <div class="judgement-prompt-overlay">
+                                <div class="judgement-prompt-overlay-header">
+                                  <span class="judgement-prompt-overlay-title">
+                                    <mat-icon style="font-size:16px;height:16px;width:16px;vertical-align:middle;">article</mat-icon>
+                                    Prompt sent to <strong>{{ verifierTestModel }}</strong>
+                                    <span class="judgement-prompt-char-count">({{ verifierTestPrompt.length | number }} chars)</span>
+                                  </span>
+                                  <div class="judgement-prompt-overlay-actions">
+                                    <button type="button" mat-icon-button
+                                      (click)="copyVerifierPrompt()"
+                                      matTooltip="Copy prompt to clipboard">
+                                      <mat-icon>content_copy</mat-icon>
+                                    </button>
+                                    <button type="button" mat-icon-button
+                                      (click)="toggleVerifierPrompt()"
+                                      matTooltip="Close">
+                                      <mat-icon>close</mat-icon>
+                                    </button>
+                                  </div>
+                                </div>
+                                <pre class="judgement-prompt-overlay-body">{{ verifierTestPrompt }}</pre>
+                              </div>
+                            }
+                            <textarea class="comparison-js-test-textarea mono-input"
+                              rows="5"
+                              aria-label="Verifier model response text"
+                              placeholder="Paste the verifier model response text here…"
+                              [(ngModel)]="comparisonJsJudgmentOutput"
+                              (ngModelChange)="comparisonJsJudgmentOutputAutoFilled = false"
+                            [ngModelOptions]="{standalone: true}"></textarea>
+                          </div>
+                          <!-- Test action buttons -->
+                          <div class="js-test-actions">
+                            <button type="button" mat-raised-button color="accent"
+                              [disabled]="!comparisonScriptValue || !comparisonScriptValue.trim() || comparisonJsTesting"
+                              (click)="testComparisonJsScript()">
+                              @if (comparisonJsTesting) {
+                                <mat-spinner diameter="16" style="display:inline-block;margin-right:6px;"></mat-spinner>
+                              }
+                              @if (!comparisonJsTesting) {
+                                <mat-icon>play_arrow</mat-icon>
+                              }
+                              Run Test
+                            </button>
+                            @if (comparisonJsTestResult || comparisonJsTestError) {
+                              <button type="button" mat-stroked-button
+                                (click)="clearComparisonJsTest()">
+                                <mat-icon>clear</mat-icon>
+                                Clear
+                              </button>
+                            }
+                          </div>
+                          <!-- Output panel -->
+                          @if (comparisonJsTestResult || comparisonJsTestError || comparisonJsTesting) {
+                            <div class="js-test-editor-block">
+                              <div class="js-test-editor-label">
+                                <mat-icon>output</mat-icon>
+                                Output
+                                @if (comparisonJsTestResult && comparisonJsTestResult.judgment === 'OK') {
+                                  <span class="js-test-status-badge js-test-status-ok"
+                                    >
+                                    <mat-icon style="font-size:14px;height:14px;width:14px;">check_circle</mat-icon>
+                                    OK
+                                  </span>
+                                }
+                                @if (comparisonJsTestResult && comparisonJsTestResult.judgment === 'FAILURE') {
+                                  <span class="js-test-status-badge js-test-status-anomaly"
+                                    >
+                                    <mat-icon style="font-size:14px;height:14px;width:14px;">warning</mat-icon>
+                                    FAILURE
+                                  </span>
+                                }
+                                @if (comparisonJsTestError) {
+                                  <span class="js-test-status-badge js-test-status-error"
+                                    >
+                                    <mat-icon style="font-size:14px;height:14px;width:14px;">error</mat-icon>
+                                    ERROR
+                                  </span>
+                                }
+                              </div>
+                              <div class="js-test-output-box">
+                                @if (comparisonJsTestError) {
+                                  <div class="js-test-error">
+                                    <mat-icon>error_outline</mat-icon>
+                                    <pre>{{ comparisonJsTestError }}</pre>
+                                  </div>
+                                }
+                                @if (comparisonJsTestResult && !comparisonJsTestError) {
+                                  <div class="js-test-result">
+                                    <div class="js-test-result-summary">
+                                      <strong>Similarity:</strong> {{ comparisonJsTestResult.similarity_percentage }}% —
+                                      <strong>Judgment:</strong> {{ comparisonJsTestResult.judgment }}
+                                    </div>
+                                    @if (comparisonJsTestResult.summary) {
+                                      <div class="js-test-result-summary">
+                                        <strong>Summary:</strong> {{ comparisonJsTestResult.summary }}
+                                      </div>
+                                    }
+                                    @if (comparisonJsTestResult.findings && comparisonJsTestResult.findings.length > 0) {
+                                      <div class="js-test-result-findings">
+                                        <strong>Findings ({{ comparisonJsTestResult.findings.length }}):</strong>
+                                        @for (f of comparisonJsTestResult.findings; track f) {
+                                          <div class="js-test-finding">
+                                            <span class="js-test-finding-severity" [class]="'severity-' + f.severity">{{ f.severity }}</span>
+                                            <span class="js-test-finding-desc">{{ f.description }}</span>
+                                            @if (f.evidence) {
+                                              <span class="js-test-finding-evidence">— {{ f.evidence }}</span>
+                                            }
+                                          </div>
+                                        }
+                                      </div>
+                                    }
+                                    @if (comparisonJsTestResult.rawOutput) {
+                                      <details class="js-test-raw-output">
+                                        <summary>Raw output JSON</summary>
+                                        <pre>{{ comparisonJsTestResult.rawOutput }}</pre>
+                                      </details>
+                                    }
+                                  </div>
+                                }
+                                @if (comparisonJsTesting) {
+                                  <div class="js-test-loading">
+                                    <mat-spinner diameter="24"></mat-spinner>
+                                    <span>Evaluating script…</span>
+                                  </div>
+                                }
+                              </div>
+                            </div>
+                          }
+                        </div>
+                      </div>
+                    }
+                  </div>
+                }
+                <!-- ── LLM_LOG_JS Configuration (only for LLM_LOG_JS flow type) ── -->
+                @if (form.get('flowType')?.value === 'LLM_LOG_JS') {
+                  <div>
+                    <h2 class="section-title">
+                      <mat-icon>data_object</mat-icon>
+                      LLM Log JavaScript Evaluation
+                    </h2>
+                    <div class="js-script-hint">
+                      <p>
+                        Evaluates LLM request/response pairs from the log database using a JavaScript script.
+                        Rows are fetched from <code>orbit_llm_logs</code> matching the optional SQL filter below,
+                        then the script is run once per row.
+                      </p>
+                      <p>
+                        Available variables in the script:
+                      </p>
+                      <ul style="margin: 4px 0 8px 0; padding-left: 20px;">
+                        <li><code>request</code> — parsed <code>request_payload</code> JSON (e.g. <code>request.messages[0].content</code>)</li>
+                        <li><code>response</code> — parsed <code>response_payload</code> JSON (e.g. <code>response.choices[0].message.content</code>)</li>
+                        <li><code>windowFrom</code> / <code>windowTo</code> — analysis window ISO-8601 timestamps</li>
+                      </ul>
+                      <p>
+                        The script must <strong>return</strong> an object with:
+                        <code>status</code> (<code>"ok"</code> or <code>"anomalies_found"</code>),
+                        <code>summary</code> (brief one-line string), and
+                        <code>findings</code> (array of <code>&#123; severity, description, evidence &#125;</code>).
+                      </p>
+                    </div>
+                    <!-- Row limit (reuses judgmentLimit) -->
+                    <div class="field-row">
+                      <mat-form-field appearance="outline" class="field-number">
+                        <mat-label>Max Rows per Cycle</mat-label>
+                        <input matInput id="llmlogjs-max-rows" type="number" formControlName="judgmentLimit" aria-label="Max Rows per Cycle" min="1" max="500" value="10">
+                        <mat-hint>Maximum number of LLM log rows fetched and evaluated per cycle</mat-hint>
+                        @if (form.get('judgmentLimit')?.hasError('min')) {
+                          <mat-error>Minimum 1</mat-error>
+                        }
+                      </mat-form-field>
+                      <mat-form-field appearance="outline" style="width:140px;flex-shrink:0;">
+                        <mat-label>Lookback (days)</mat-label>
+                        <input matInput type="number" id="llmlogjs-lookback-days" formControlName="sqlLookbackDays"
+                          aria-label="Lookback days" min="1" max="365">
+                        <mat-hint>Days back to search</mat-hint>
+                        @if (form.get('sqlLookbackDays')?.hasError('min')) {
+                          <mat-error>Min 1</mat-error>
+                        }
+                        @if (form.get('sqlLookbackDays')?.hasError('max')) {
+                          <mat-error>Max 365</mat-error>
+                        }
+                      </mat-form-field>
+                    </div>
+                    <!-- SQL filter + Execute Query button -->
+                    <div class="sql-filter-row">
+                      <mat-form-field appearance="outline" class="field-full">
+                        <mat-label>SQL Filter (WHERE clause, optional)</mat-label>
+                        <input matInput id="llmlogjs-sql-filter" formControlName="sqlQuery" aria-label="SQL Filter (WHERE clause, optional)"
+                          placeholder="model_group = 'Gemma4-31b'"
+                          autocomplete="off" class="mono-input">
+                        <mat-hint>
+                          Optional SQL WHERE clause appended to the base query on <code>orbit_llm_logs</code>.
+                          Example: <code>model_group = 'Gemma4-31b'</code> or <code>model LIKE '%gemma%'</code>.
+                          Available columns: <code>model</code>, <code>model_id</code>, <code>model_group</code>,
+                          <code>key_alias</code>, <code>team_alias</code>, <code>status</code>, <code>call_type</code>.
+                          Leave blank to fetch all recent records.
+                          Errors shown below the button: forbidden keyword (<code>;</code> <code>--</code> <code>DROP</code> <code>DELETE</code> <code>INSERT</code> <code>UPDATE</code> <code>TRUNCATE</code>),
+                          invalid SQL syntax, or no matching row found.
+                        </mat-hint>
+                      </mat-form-field>
+                      <button type="button" mat-stroked-button
+                        class="execute-query-btn"
+                        [disabled]="llmLogSampleFetching"
+                        (click)="fetchLlmLogSample()"
+                        matTooltip="Fetch one matching row and auto-fill the Request / Response test inputs below">
+                        @if (llmLogSampleFetching) {
+                          <mat-spinner diameter="16" style="display:inline-block;margin-right:6px;"></mat-spinner>
+                        }
+                        @if (!llmLogSampleFetching) {
+                          <mat-icon>play_arrow</mat-icon>
+                        }
+                        Execute Query
+                      </button>
+                    </div>
+                    <!-- Sample fetch result info / error -->
+                    @if (llmLogSampleInfo && !llmLogSampleFetching) {
+                      <div class="sql-sample-info">
+                        <mat-icon style="font-size:15px;height:15px;width:15px;vertical-align:middle;">check_circle</mat-icon>
+                        Sample loaded — {{ llmLogSampleInfo }}
+                      </div>
+                    }
+                    @if (llmLogSampleError && !llmLogSampleFetching) {
+                      <div class="sql-sample-error">
+                        <mat-icon style="font-size:15px;height:15px;width:15px;vertical-align:middle;">error_outline</mat-icon>
+                        {{ llmLogSampleError }}
+                      </div>
+                    }
+                    @if (llmLogExecutedSql && !llmLogSampleFetching) {
+                      <div class="sql-executed-block">
+                        <span class="sql-executed-label">Executed SQL:</span>
+                        <pre class="sql-executed-pre">{{ llmLogExecutedSql }}</pre>
+                      </div>
+                    }
+                    <mat-divider style="margin: 20px 0;"></mat-divider>
+                    <!-- Monaco JS Editor -->
+                    <div class="js-editor-container">
+                      <div class="js-editor-header">
+                        <mat-icon>javascript</mat-icon>
+                        <span>Evaluation Script</span>
+                        <span class="js-editor-badge">JavaScript</span>
+                      </div>
+                      <app-monaco-editor
+                        language="javascript"
+                        [value]="jsScriptValue"
+                        [height]="500"
+                        (valueChange)="onJsScriptChange($event)">
+                      </app-monaco-editor>
+                    </div>
+                    <mat-divider style="margin: 24px 0;"></mat-divider>
+                    <!-- LLM_LOG_JS Test Panel -->
+                    <div class="js-test-panel">
+                      <div class="js-test-panel-header">
+                        <mat-icon>science</mat-icon>
+                        <span>Test Script</span>
+                        <span class="js-test-panel-desc">
+                          Provide sample <code>request</code> and <code>response</code> JSON payloads to preview the script output.
+                        </span>
+                      </div>
+                      <!-- Request JSON input -->
+                      <div class="js-test-editor-block">
+                        <div class="js-test-editor-label">
+                          <mat-icon>input</mat-icon>
+                          Request Payload (<code>request</code> variable)
+                        </div>
+                        <app-monaco-editor
+                          language="json"
+                          [value]="llmLogJsRequestJson"
+                          [height]="180"
+                          (valueChange)="llmLogJsRequestJson = $event">
+                        </app-monaco-editor>
+                      </div>
+                      <!-- Response JSON input -->
+                      <div class="js-test-editor-block" style="margin-top:12px;">
+                        <div class="js-test-editor-label">
+                          <mat-icon>output</mat-icon>
+                          Response Payload (<code>response</code> variable)
+                        </div>
+                        <app-monaco-editor
+                          language="json"
+                          [value]="llmLogJsResponseJson"
+                          [height]="180"
+                          (valueChange)="llmLogJsResponseJson = $event">
+                        </app-monaco-editor>
+                      </div>
+                      <!-- Test action buttons -->
+                      <div class="js-test-actions">
+                        <button type="button" mat-raised-button color="accent"
+                          [disabled]="!jsScriptValue || !jsScriptValue.trim() || llmLogJsTesting"
+                          (click)="testLlmLogJsScript()">
+                          @if (llmLogJsTesting) {
+                            <mat-spinner diameter="16" style="display:inline-block;margin-right:6px;"></mat-spinner>
+                          }
+                          @if (!llmLogJsTesting) {
+                            <mat-icon>play_arrow</mat-icon>
+                          }
+                          Run Test
+                        </button>
+                        @if (llmLogJsTestResult || llmLogJsTestError) {
+                          <button type="button" mat-stroked-button
+                            (click)="clearLlmLogJsTest()">
+                            <mat-icon>clear</mat-icon>
+                            Clear
+                          </button>
+                        }
+                      </div>
+                      <!-- Output panel -->
+                      @if (llmLogJsTestResult || llmLogJsTestError || llmLogJsTesting) {
+                        <div class="js-test-editor-block">
+                          <div class="js-test-editor-label">
+                            <mat-icon>output</mat-icon>
+                            Output
+                            @if (llmLogJsTestResult && llmLogJsTestResult.status === 'ok') {
+                              <span class="js-test-status-badge js-test-status-ok"
+                                >
+                                <mat-icon style="font-size:14px;height:14px;width:14px;">check_circle</mat-icon>
+                                OK
+                              </span>
+                            }
+                            @if (llmLogJsTestResult && llmLogJsTestResult.status === 'anomalies_found') {
+                              <span class="js-test-status-badge js-test-status-anomaly"
+                                >
+                                <mat-icon style="font-size:14px;height:14px;width:14px;">warning</mat-icon>
+                                ANOMALIES FOUND
+                              </span>
+                            }
+                            @if (llmLogJsTestError) {
+                              <span class="js-test-status-badge js-test-status-error"
+                                >
+                                <mat-icon style="font-size:14px;height:14px;width:14px;">error</mat-icon>
+                                ERROR
+                              </span>
+                            }
+                          </div>
+                          <div class="js-test-output-box">
+                            @if (llmLogJsTestError) {
+                              <div class="js-test-error">
+                                <mat-icon>error_outline</mat-icon>
+                                <pre>{{ llmLogJsTestError }}</pre>
+                              </div>
+                            }
+                            @if (llmLogJsTestResult && !llmLogJsTestError) {
+                              <div class="js-test-result">
+                                <div class="js-test-result-summary">
+                                  <strong>Summary:</strong> {{ llmLogJsTestResult.summary }}
+                                </div>
+                                @if (llmLogJsTestResult.findings && llmLogJsTestResult.findings.length > 0) {
+                                  <div class="js-test-result-findings">
+                                    <strong>Findings ({{ llmLogJsTestResult.findings.length }}):</strong>
+                                    @for (f of llmLogJsTestResult.findings; track f) {
+                                      <div class="js-test-finding">
+                                        <span class="js-test-finding-severity" [class]="'severity-' + f.severity">{{ f.severity }}</span>
+                                        <span class="js-test-finding-desc">{{ f.description }}</span>
+                                        @if (f.evidence) {
+                                          <span class="js-test-finding-evidence">— {{ f.evidence }}</span>
+                                        }
+                                      </div>
+                                    }
+                                  </div>
+                                }
+                                @if (!llmLogJsTestResult.findings || llmLogJsTestResult.findings.length === 0) {
+                                  <div class="js-test-result-ok">
+                                    <mat-icon>check_circle</mat-icon>
+                                    No findings – all checks passed.
+                                  </div>
+                                }
+                                @if (llmLogJsTestResult.rawOutput) {
+                                  <details class="js-test-raw-output">
+                                    <summary>Raw output JSON</summary>
+                                    <pre>{{ llmLogJsTestResult.rawOutput }}</pre>
+                                  </details>
+                                }
+                              </div>
+                            }
+                            @if (llmLogJsTesting) {
+                              <div class="js-test-loading">
+                                <mat-spinner diameter="24"></mat-spinner>
+                                <span>Evaluating script…</span>
+                              </div>
+                            }
+                          </div>
+                        </div>
+                      }
+                      <!-- Empty state -->
+                      @if (!llmLogJsTestResult && !llmLogJsTestError && !llmLogJsTesting) {
+                        <div class="js-test-empty">
+                          <mat-icon>play_circle_outline</mat-icon>
+                          <span>Click <strong>Run Test</strong> to evaluate the script against the input payloads.</span>
+                        </div>
+                      }
+                    </div>
+                  </div>
+                }
+                <!-- ── Regex Patterns (only for REGEX flow type) ── -->
+                @if (form.get('flowType')?.value === 'REGEX') {
+                  <div>
+                    <h2 class="section-title">
+                      <mat-icon>manage_search</mat-icon>
+                      Regex Patterns
+                      <button type="button" mat-icon-button
+                        matTooltip="Add a new regex pattern"
+                        (click)="addPattern()" class="reset-btn">
+                        <mat-icon>add_circle</mat-icon>
+                      </button>
+                    </h2>
+                    <div class="regex-hint">
+                      Each pattern is applied to every log line (case-insensitive). Matching lines are reported as findings.
+                      Use Java regex syntax. Example: <code>(?i)\b(error|exception)\b</code>
+                    </div>
+                    <div class="patterns-list" formArrayName="regexPatterns">
+                      @for (patternGroup of regexPatternsArray.controls; track patternGroup; let i = $index) {
+                        <div class="pattern-card" [formGroupName]="i">
+                          <div class="pattern-header">
+                            <span class="pattern-index">#{{ i + 1 }}</span>
+                            <button type="button" mat-icon-button color="warn"
+                              matTooltip="Remove this pattern"
+                              (click)="removePattern(i)" class="remove-btn">
+                              <mat-icon>delete</mat-icon>
+                            </button>
+                          </div>
+                          <div class="field-row">
+                            <mat-form-field appearance="outline" class="field-name">
+                              <mat-label>Pattern Name</mat-label>
+                              <input matInput [id]="'pattern-name-' + i" formControlName="name" placeholder="e.g. error-keyword">
+                              <mat-hint>Short label for this pattern</mat-hint>
+                            </mat-form-field>
+                            <mat-form-field appearance="outline" class="field-severity">
+                              <mat-label>Severity</mat-label>
+                              <mat-select formControlName="severity">
+                                <mat-option value="critical">Critical</mat-option>
+                                <mat-option value="high">High</mat-option>
+                                <mat-option value="medium">Medium</mat-option>
+                                <mat-option value="low">Low</mat-option>
+                              </mat-select>
+                            </mat-form-field>
+                          </div>
+                          <mat-form-field appearance="outline" class="field-full">
+                            <mat-label>Regex Pattern</mat-label>
+                            <input matInput [id]="'pattern-regex-' + i" formControlName="pattern" placeholder="(?i)\b(error|exception)\b" class="mono-input">
+                            <mat-hint>Java regex pattern (case-insensitive flag applied automatically)</mat-hint>
+                            @if (patternGroup.get('pattern')?.hasError('required')) {
+                              <mat-error>Pattern is required</mat-error>
+                            }
+                          </mat-form-field>
+                          <mat-form-field appearance="outline" class="field-full">
+                            <mat-label>Description</mat-label>
+                            <input matInput [id]="'pattern-description-' + i" formControlName="description" placeholder="What does this pattern detect?">
+                            <mat-hint>Human-readable description shown in findings</mat-hint>
+                          </mat-form-field>
+                        </div>
+                      }
+                      @if (regexPatternsArray.length === 0) {
+                        <div class="no-patterns">
+                          <mat-icon>search_off</mat-icon>
+                          <span>No patterns configured. Click <strong>+</strong> to add one.</span>
+                        </div>
+                      }
+                    </div>
+                    <button type="button" mat-stroked-button (click)="addPattern()" class="add-pattern-btn">
+                      <mat-icon>add</mat-icon>
+                      Add Pattern
+                    </button>
+                  </div>
+                }
+                <!-- ── Condition Designer (only for CONDITION flow type) ── -->
+                @if (form.get('flowType')?.value === 'CONDITION') {
+                  <div>
+                    <h2 class="section-title">
+                      <mat-icon>rule</mat-icon>
+                      Condition Designer
+                      <button type="button" mat-icon-button
+                        matTooltip="Add a new condition"
+                        (click)="addCondition()" class="reset-btn">
+                        <mat-icon>add_circle</mat-icon>
+                      </button>
+                    </h2>
+                    <div class="condition-hint">
+                      <p>
+                        Each condition checks a Prometheus metric against a threshold value.
+                        A <strong>HIT</strong> is raised when the combined conditions are met,
+                        and a log entry is written to Loki.
+                      </p>
+                      <p>
+                        <strong>How it works:</strong> The <em>Metric Query (PromQL)</em> above fetches metric data from Prometheus.
+                        The <strong>Metric Name</strong> in each condition must be the <em>bare metric name</em> as returned by Prometheus
+                        (e.g. <code>http_requests_total</code>), not the full PromQL expression.
+                        For example, if your PromQL is <code>rate(http_requests_total[5m])</code>,
+                        the Metric Name here should be <code>http_requests_total</code>.
+                      </p>
+                      <p>
+                        Operators: <code>&gt;</code> <code>&gt;=</code> <code>&lt;</code> <code>&lt;=</code> <code>==</code> <code>!=</code>
+                      </p>
+                    </div>
+                    <!-- Condition Logic selector -->
+                    <div class="condition-logic-row">
+                      <span class="condition-logic-label">Combine conditions with:</span>
+                      <div class="condition-logic-selector">
+                        <button type="button" class="logic-btn"
+                          [class.selected]="form.get('conditionLogic')?.value === 'AND'"
+                          (click)="setConditionLogic('AND')"
+                          (keydown.enter)="setConditionLogic('AND')">
+                          <mat-icon>join_inner</mat-icon>
+                          <span>AND</span>
+                          <span class="logic-desc">All conditions must be met</span>
+                        </button>
+                        <button type="button" class="logic-btn"
+                          [class.selected]="form.get('conditionLogic')?.value === 'OR'"
+                          (click)="setConditionLogic('OR')"
+                          (keydown.enter)="setConditionLogic('OR')">
+                          <mat-icon>join_full</mat-icon>
+                          <span>OR</span>
+                          <span class="logic-desc">Any condition triggers HIT</span>
+                        </button>
+                      </div>
+                    </div>
+                    <!-- Alert cooldown -->
+                    <div class="condition-logic-row">
+                      <span class="condition-logic-label">Alert cooldown:</span>
+                      <mat-form-field appearance="outline" style="width: 160px;">
+                        <mat-label>Minutes</mat-label>
+                        <input matInput type="number" min="0" max="1440"
+                          aria-label="Alert cooldown in minutes"
+                          formControlName="conditionAlertCooldownMinutes"
+                          id="condition-alert-cooldown-minutes">
+                        <mat-hint>0 = push every interval</mat-hint>
+                      </mat-form-field>
+                      <span class="condition-logic-label" style="font-size: 12px; color: var(--text-secondary);">
+                        Suppress repeated Loki pushes for the same active fault. A push is always sent on first HIT and on state change.
+                      </span>
+                    </div>
+                    <!-- Conditions list -->
+                    <div class="conditions-list" formArrayName="conditions">
+                      @for (condGroup of conditionsArray.controls; track condGroup; let i = $index) {
+                        <div class="condition-card" [formGroupName]="i">
+                          <div class="condition-header">
+                            <div class="condition-index-badge">
+                              <span class="condition-index">#{{ i + 1 }}</span>
+                              @if (i > 0) {
+                                <span class="condition-logic-badge">
+                                  {{ form.get('conditionLogic')?.value }}
+                                </span>
+                              }
+                            </div>
+                            <button type="button" mat-icon-button color="warn"
+                              matTooltip="Remove this condition"
+                              (click)="removeCondition(i)" class="remove-btn">
+                              <mat-icon>delete</mat-icon>
+                            </button>
+                          </div>
+                          <!-- Condition name + severity -->
+                          <div class="field-row">
+                            <mat-form-field appearance="outline" class="field-name">
+                              <mat-label>Condition Name</mat-label>
+                              <input matInput [id]="'condition-name-' + i" formControlName="name" placeholder="e.g. high-failed-requests">
+                              <mat-hint>Short label for this condition</mat-hint>
+                            </mat-form-field>
+                            <mat-form-field appearance="outline" class="field-severity">
+                              <mat-label>Severity</mat-label>
+                              <mat-select formControlName="severity">
+                                <mat-option value="critical">Critical</mat-option>
+                                <mat-option value="high">High</mat-option>
+                                <mat-option value="medium">Medium</mat-option>
+                                <mat-option value="low">Low</mat-option>
+                              </mat-select>
+                            </mat-form-field>
+                          </div>
+                          <!-- Metric + operator + threshold row -->
+                          <div class="condition-expr-row">
+                            <mat-form-field appearance="outline" class="field-metric">
+                              <mat-label>Metric Name</mat-label>
+                              <input matInput [id]="'condition-metric-' + i" formControlName="metric"
+                                placeholder="litellm_proxy_failed_requests_metric_total"
+                                class="mono-input">
+                              <mat-hint>Prometheus metric name</mat-hint>
+                              @if (condGroup.get('metric')?.hasError('required')) {
+                                <mat-error>Metric is required</mat-error>
+                              }
+                            </mat-form-field>
+                            <mat-form-field appearance="outline" class="field-operator">
+                              <mat-label>Operator</mat-label>
+                              <mat-select formControlName="operator">
+                                <mat-option value=">">&gt; (greater than)</mat-option>
+                      <mat-option value=">=">&gt;= (greater or equal)</mat-option>
+                      <mat-option value="<">&lt; (less than)</mat-option>
+                      <mat-option value="<=">&lt;= (less or equal)</mat-option>
+                      <mat-option value="==">== (equal)</mat-option>
+                      <mat-option value="!=">!= (not equal)</mat-option>
+                    </mat-select>
+                  </mat-form-field>
+
+                  <mat-form-field appearance="outline" class="field-threshold">
+                    <mat-label>Threshold</mat-label>
+                    <input matInput [id]="'condition-threshold-' + i" type="number" formControlName="threshold" step="any">
+                    <mat-hint>Numeric threshold value</mat-hint>
+                    @if (condGroup.get('threshold')?.hasError('required')) {
+<mat-error>Required</mat-error>
+}
+                  </mat-form-field>
+                </div>
+
+                <!-- Condition expression preview -->
+                @if (condGroup.get('metric')?.value) {
+<div class="condition-preview">
+                  <mat-icon>preview</mat-icon>
+                  <code>{{ condGroup.get('metric')?.value }}
+                    {{ condGroup.get('operator')?.value }}
+                    {{ condGroup.get('threshold')?.value }}</code>
+                </div>
+}
+
+                <!-- Description -->
+                <mat-form-field appearance="outline" class="field-full">
+                  <mat-label>Description</mat-label>
+                  <input matInput [id]="'condition-description-' + i" formControlName="description"
+                         placeholder="What does this condition detect?">
+                            <mat-hint>Human-readable description shown in findings when HIT is raised</mat-hint>
+                          </mat-form-field>
+                        </div>
+                      }
+                      @if (conditionsArray.length === 0) {
+                        <div class="no-patterns">
+                          <mat-icon>rule_folder</mat-icon>
+                          <span>No conditions configured. Click <strong>+</strong> to add one.</span>
+                        </div>
+                      }
+                    </div>
+                    <button type="button" mat-stroked-button (click)="addCondition()" class="add-pattern-btn">
+                      <mat-icon>add</mat-icon>
+                      Add Condition
+                    </button>
+                    <!-- HIT behaviour info -->
+                    <div class="hit-info">
+                      <mat-icon>notifications_active</mat-icon>
+                      <div>
+                        <strong>When a HIT is raised:</strong>
+                        A structured log entry is written to Loki with the metric values that triggered the condition.
+                        The HIT appears in the Agent Executions view with status <code>ANOMALIES_FOUND</code>.
+                      </div>
+                    </div>
+                  </div>
+                }
+                <!-- ── JavaScript Script (only for JS flow type) ── -->
+                @if (form.get('flowType')?.value === 'JS') {
+                  <div>
+                    <h2 class="section-title">
+                      <mat-icon>code</mat-icon>
+                      JavaScript Analysis Script
+                    </h2>
+                    <div class="js-script-hint">
+                      <p>
+                        Write a vanilla JavaScript script that analyzes the Tempo/Loki/Prometheus data deterministically.
+                        The script receives a <code>context</code> variable containing the parsed JSON from the data source
+                        (after JSON path filtering for Tempo flows).
+                      </p>
+                      <p>
+                        The script must <strong>return</strong> an object with:
+                        <code>status</code> (<code>"ok"</code> or <code>"anomalies_found"</code>),
+                        <code>summary</code> (brief one-line string), and
+                        <code>findings</code> (array of <code>&#123; severity, description, evidence &#125;</code> objects).
+                      </p>
+                      <p>
+                        Available variables: <code>context</code> (the data JSON), <code>windowFrom</code> (ISO-8601 start), <code>windowTo</code> (ISO-8601 end).
+                      </p>
+                    </div>
+                    <!-- Monaco JS Editor -->
+                    <div class="js-editor-container">
+                      <div class="js-editor-header">
+                        <mat-icon>javascript</mat-icon>
+                        <span>Script Editor</span>
+                        <span class="js-editor-badge">JavaScript</span>
+                      </div>
+                      <app-monaco-editor
+                        language="javascript"
+                        [value]="jsScriptValue"
+                        [height]="500"
+                        (valueChange)="onJsScriptChange($event)">
+                      </app-monaco-editor>
+                    </div>
+                    <mat-divider style="margin: 24px 0;"></mat-divider>
+                    <!-- JS Test Panel -->
+                    <div class="js-test-panel">
+                      <div class="js-test-panel-header">
+                        <mat-icon>science</mat-icon>
+                        <span>Test Script</span>
+                        <span class="js-test-panel-desc">
+                          Provide a sample JSON input (the <code>context</code> variable) and run the script to preview the output.
+                        </span>
+                      </div>
+                      <!-- Input JSON editor -->
+                      <div class="js-test-editor-block">
+                        <div class="js-test-editor-label">
+                          <mat-icon>input</mat-icon>
+                          Input JSON (<code>context</code>)
+                        </div>
+                        <app-monaco-editor
+                          language="json"
+                          [value]="jsTestInputJson"
+                          [height]="220"
+                          (valueChange)="jsTestInputJson = $event">
+                        </app-monaco-editor>
+                      </div>
+                      <!-- Test action buttons -->
+                      <div class="js-test-actions">
+                        <button type="button" mat-raised-button color="accent"
+                          [disabled]="!jsScriptValue || !jsScriptValue.trim() || jsTesting"
+                          (click)="testJsScript()">
+                          @if (jsTesting) {
+                            <mat-spinner diameter="16" style="display:inline-block;margin-right:6px;"></mat-spinner>
+                          }
+                          @if (!jsTesting) {
+                            <mat-icon>play_arrow</mat-icon>
+                          }
+                          Run Test
+                        </button>
+                        @if (jsTestResult || jsTestError) {
+                          <button type="button" mat-stroked-button
+                            (click)="clearJsTest()">
+                            <mat-icon>clear</mat-icon>
+                            Clear
+                          </button>
+                        }
+                      </div>
+                      <!-- Output panel -->
+                      @if (jsTestResult || jsTestError || jsTesting) {
+                        <div class="js-test-editor-block">
+                          <div class="js-test-editor-label">
+                            <mat-icon>output</mat-icon>
+                            Output
+                            @if (jsTestResult && jsTestResult.status === 'ok') {
+                              <span class="js-test-status-badge js-test-status-ok"
+                                >
+                                <mat-icon style="font-size:14px;height:14px;width:14px;">check_circle</mat-icon>
+                                OK
+                              </span>
+                            }
+                            @if (jsTestResult && jsTestResult.status === 'anomalies_found') {
+                              <span class="js-test-status-badge js-test-status-anomaly"
+                                >
+                                <mat-icon style="font-size:14px;height:14px;width:14px;">warning</mat-icon>
+                                ANOMALIES FOUND
+                              </span>
+                            }
+                            @if (jsTestError) {
+                              <span class="js-test-status-badge js-test-status-error"
+                                >
+                                <mat-icon style="font-size:14px;height:14px;width:14px;">error</mat-icon>
+                                ERROR
+                              </span>
+                            }
+                          </div>
+                          <div class="js-test-output-box">
+                            <!-- Error state -->
+                            @if (jsTestError) {
+                              <div class="js-test-error">
+                                <mat-icon>error_outline</mat-icon>
+                                <pre>{{ jsTestError }}</pre>
+                              </div>
+                            }
+                            <!-- Result state -->
+                            @if (jsTestResult && !jsTestError) {
+                              <div class="js-test-result">
+                                <div class="js-test-result-summary">
+                                  <strong>Summary:</strong> {{ jsTestResult.summary }}
+                                </div>
+                                @if (jsTestResult.findings && jsTestResult.findings.length > 0) {
+                                  <div class="js-test-result-findings">
+                                    <strong>Findings ({{ jsTestResult.findings.length }}):</strong>
+                                    @for (f of jsTestResult.findings; track f) {
+                                      <div class="js-test-finding">
+                                        <span class="js-test-finding-severity" [class]="'severity-' + f.severity">{{ f.severity }}</span>
+                                        <span class="js-test-finding-desc">{{ f.description }}</span>
+                                        @if (f.evidence) {
+                                          <span class="js-test-finding-evidence">— {{ f.evidence }}</span>
+                                        }
+                                      </div>
+                                    }
+                                  </div>
+                                }
+                                @if (!jsTestResult.findings || jsTestResult.findings.length === 0) {
+                                  <div class="js-test-result-ok">
+                                    <mat-icon>check_circle</mat-icon>
+                                    No findings – all checks passed.
+                                  </div>
+                                }
+                                @if (jsTestResult.rawOutput) {
+                                  <details class="js-test-raw-output">
+                                    <summary>Raw output JSON</summary>
+                                    <pre>{{ jsTestResult.rawOutput }}</pre>
+                                  </details>
+                                }
+                              </div>
+                            }
+                            <!-- Loading state -->
+                            @if (jsTesting) {
+                              <div class="js-test-loading">
+                                <mat-spinner diameter="24"></mat-spinner>
+                                <span>Evaluating script…</span>
+                              </div>
+                            }
+                          </div>
+                        </div>
+                      }
+                      <!-- Empty state (before first run) -->
+                      @if (!jsTestResult && !jsTestError && !jsTesting) {
+                        <div class="js-test-empty">
+                          <mat-icon>play_circle_outline</mat-icon>
+                          <span>Click <strong>Run Test</strong> to evaluate the script against the input JSON.</span>
+                        </div>
+                      }
+                    </div>
+                  </div>
+                }
+              </div><!-- /tab-content -->
+            </mat-tab>
+            <!-- ══════════════════════════════════════════════════════════════════════
+            TAB 2 – Data Source
+            ══════════════════════════════════════════════════════════════════════ -->
+            <mat-tab>
+              <ng-template mat-tab-label>
+                <mat-icon class="tab-icon">storage</mat-icon>
+                Data Source
+              </ng-template>
+              <div class="tab-content">
+                @if (!isSourceFixed) {
+                  <div class="source-selector">
+                    <button type="button" class="source-card"
+                      [class.selected]="form.get('source')?.value === 'LOKI'"
+                      [class.disabled-card]="!isSourceAllowed('LOKI')"
+                      [disabled]="!isSourceAllowed('LOKI')"
+                      (click)="setSource('LOKI')"
+                      (keydown.enter)="setSource('LOKI')">
+                      <mat-icon class="source-icon">article</mat-icon>
+                      <div class="source-info">
+                        <span class="source-name">LOKI</span>
+                        <span class="source-desc">Fetch log entries using LogQL. Supports LLM, REGEX and JavaScript flow types.</span>
+                      </div>
+                      @if (!isSourceAllowed('LOKI')) {
+                        <span class="source-unavailable">{{ sourceUnavailableReason() }}</span>
+                      }
+                      @if (form.get('source')?.value === 'LOKI') {
+                        <mat-icon class="source-check">check_circle</mat-icon>
+                      }
+                    </button>
+                    <button type="button" class="source-card"
+                      [class.selected]="form.get('source')?.value === 'PROMETHEUS'"
+                      [class.disabled-card]="!isSourceAllowed('PROMETHEUS')"
+                      [disabled]="!isSourceAllowed('PROMETHEUS')"
+                      (click)="setSource('PROMETHEUS')"
+                      (keydown.enter)="setSource('PROMETHEUS')">
+                      <mat-icon class="source-icon">monitoring</mat-icon>
+                      <div class="source-info">
+                        <span class="source-name">PROMETHEUS</span>
+                        <span class="source-desc">Fetch metric snapshots using PromQL. Supports LLM, CONDITION and JavaScript flow types.</span>
+                      </div>
+                      @if (!isSourceAllowed('PROMETHEUS')) {
+                        <span class="source-unavailable">{{ sourceUnavailableReason() }}</span>
+                      }
+                      @if (form.get('source')?.value === 'PROMETHEUS') {
+                        <mat-icon class="source-check">check_circle</mat-icon>
+                      }
+                    </button>
+                    <button type="button" class="source-card"
+                      [class.selected]="form.get('source')?.value === 'TEMPO'"
+                      [class.disabled-card]="!isSourceAllowed('TEMPO')"
+                      [disabled]="!isSourceAllowed('TEMPO')"
+                      (click)="setSource('TEMPO')"
+                      (keydown.enter)="setSource('TEMPO')">
+                      <mat-icon class="source-icon">timeline</mat-icon>
+                      <div class="source-info">
+                        <span class="source-name">TEMPO</span>
+                        <span class="source-desc">Fetch distributed traces from Tempo. Supports LLM and JavaScript flow types. Use {{ '{' }}traces{{ '}' }} placeholder in prompt.</span>
+                      </div>
+                      @if (!isSourceAllowed('TEMPO')) {
+                        <span class="source-unavailable">{{ sourceUnavailableReason() }}</span>
+                      }
+                      @if (form.get('source')?.value === 'TEMPO') {
+                        <mat-icon class="source-check">check_circle</mat-icon>
+                      }
+                    </button>
+                    <button type="button" class="source-card"
+                      [class.selected]="form.get('source')?.value === 'OPENSEARCH'"
+                      [class.disabled-card]="!isSourceAllowed('OPENSEARCH')"
+                      [disabled]="!isSourceAllowed('OPENSEARCH')"
+                      (click)="setSource('OPENSEARCH')"
+                      (keydown.enter)="setSource('OPENSEARCH')">
+                      <mat-icon class="source-icon">manage_search</mat-icon>
+                      <div class="source-info">
+                        <span class="source-name">OpenSearch</span>
+                        <span class="source-desc">Fetch documents from OpenSearch using a Query DSL fragment. Supports LLM and JavaScript flow types. Use {{ '{' }}logs{{ '}' }} placeholder in prompt.</span>
+                      </div>
+                      @if (!isSourceAllowed('OPENSEARCH')) {
+                        <span class="source-unavailable">{{ sourceUnavailableReason() }}</span>
+                      }
+                      @if (form.get('source')?.value === 'OPENSEARCH') {
+                        <mat-icon class="source-check">check_circle</mat-icon>
+                      }
+                    </button>
+                  </div>
+                }
+                <!-- Fixed source: dictated by the flow type, shown read-only -->
+                @if (isSourceFixed) {
+                  <div class="source-selector">
+                    <div class="source-card selected source-card-fixed" role="group" aria-label="Data source fixed by flow type">
+                      <mat-icon class="source-icon">psychology</mat-icon>
+                      <div class="source-info">
+                        <span class="source-name">LLM_LOG</span>
+                        <span class="source-desc">Fetch LLM request/response pairs from the log database.</span>
+                        <span class="source-fixed-note">
+                          <mat-icon class="source-fixed-lock">lock</mat-icon>
+                          Data source is fixed to LLM_LOG by flow type {{ form.get('flowType')?.value }}.
+                        </span>
+                      </div>
+                      <mat-icon class="source-check">check_circle</mat-icon>
+                    </div>
+                  </div>
+                }
+                <!-- PROMETHEUS: Target selector (app vs infra) -->
+                @if (form.get('source')?.value === 'PROMETHEUS') {
+                  <div class="prometheus-target-section">
+                    <div class="section-sub-title">
+                      <mat-icon>hub</mat-icon>
+                      Prometheus Instance
+                    </div>
+                    <div class="prometheus-target-selector">
+                      <button type="button" class="prometheus-target-card"
+                        [class.selected]="form.get('prometheusTarget')?.value === 'app'"
+                        (click)="setPrometheusTarget('app')"
+                        (keydown.enter)="setPrometheusTarget('app')">
+                        <mat-icon class="prometheus-target-icon">apps</mat-icon>
+                        <div class="prometheus-target-info">
+                          <span class="prometheus-target-name">APP</span>
+                          <span class="prometheus-target-desc">Application metrics — prometheus-app. Monitors LiteLLM proxy, application services and JVM metrics.</span>
+                        </div>
+                        @if (form.get('prometheusTarget')?.value === 'app') {
+                          <mat-icon class="prometheus-target-check">check_circle</mat-icon>
+                        }
+                      </button>
+                      <button type="button" class="prometheus-target-card"
+                        [class.selected]="form.get('prometheusTarget')?.value === 'infra'"
+                        (click)="setPrometheusTarget('infra')"
+                        (keydown.enter)="setPrometheusTarget('infra')">
+                        <mat-icon class="prometheus-target-icon">dns</mat-icon>
+                        <div class="prometheus-target-info">
+                          <span class="prometheus-target-name">INFRA</span>
+                          <span class="prometheus-target-desc">Infrastructure metrics — prometheus-infra. Monitors nodes, CPU, memory, network and system-level metrics.</span>
+                        </div>
+                        @if (form.get('prometheusTarget')?.value === 'infra') {
+                          <mat-icon class="prometheus-target-check">check_circle</mat-icon>
+                        }
+                      </button>
+                    </div>
+                  </div>
+                }
+                <!-- Pre-filled from Loki Queries hint -->
+                @if (prefillLogQuery && form.get('source')?.value === 'LOKI') {
+                  <div class="prefill-hint">
+                    <mat-icon>filter_alt</mat-icon>
+                    Log query pre-filled from <strong>Loki Queries</strong> selection.
+                  </div>
+                }
+                <!-- Pre-filled from Prometheus Queries hint -->
+                @if (prefillPromqlQuery && form.get('source')?.value === 'PROMETHEUS') {
+                  <div class="prefill-hint">
+                    <mat-icon>filter_alt</mat-icon>
+                    Metric query pre-filled from <strong>Prometheus Queries</strong> selection.
+                    @if (prefillMetricName) {
+                      <span>
+                        Condition Designer pre-filled with metric name <code>{{ prefillMetricName }}</code> — set the operator and threshold below.
+                      </span>
+                    }
+                  </div>
+                }
+                <!-- Pre-filled from OpenSearch Queries hint -->
+                @if (prefillOpensearchQuery && form.get('source')?.value === 'OPENSEARCH') {
+                  <div class="prefill-hint">
+                    <mat-icon>filter_alt</mat-icon>
+                    Query pre-filled from <strong>OpenSearch Queries</strong> selection.
+                  </div>
+                }
+                <!-- OPENSEARCH: index pattern + Query DSL -->
+                @if (form.get('source')?.value === 'OPENSEARCH') {
+                  <mat-form-field appearance="outline" class="field-full">
+                    <mat-label>Index Pattern</mat-label>
+                    <input matInput id="opensearch-index" formControlName="opensearchIndex" aria-label="OpenSearch Index Pattern"
+                      list="opensearch-index-options" placeholder="e.g. logs-*" autocomplete="off" class="mono-input">
+                    <mat-hint>Leave blank to use the default index configured on the backend.</mat-hint>
+                  </mat-form-field>
+                  <datalist id="opensearch-index-options">
+                    @for (idx of opensearchIndices; track idx) {
+                      <option [value]="idx"></option>
+                    }
+                  </datalist>
+                  <mat-form-field appearance="outline" class="field-full">
+                    <mat-label>Query (OpenSearch Query DSL)</mat-label>
+                    <textarea matInput id="opensearch-query" formControlName="opensearchQuery" aria-label="OpenSearch Query DSL"
+                      rows="6" placeholder='{"match_all":{}}' autocomplete="off" spellcheck="false" class="mono-input"></textarea>
+                    <mat-hint>Query DSL fragment (the value of the top-level <code>query</code> key) as a JSON object. Example: <code>&#123;"match_all":&#123;&#125;&#125;</code>. The time window is added automatically.</mat-hint>
+                  </mat-form-field>
+                }
+                <!-- LOKI: LogQL query -->
+                @if (form.get('source')?.value === 'LOKI') {
+                  <mat-form-field appearance="outline" class="field-full">
+                    <mat-label>Log Query (LogQL)</mat-label>
+                    <input matInput id="log-query" formControlName="logQuery" aria-label="Log Query (LogQL)" placeholder='{service_name=~".+"}' autocomplete="off" class="mono-input">
+                    <mat-hint>LogQL query to fetch logs. Use labels to filter by service, namespace, etc.</mat-hint>
+                    @if (form.get('logQuery')?.hasError('required')) {
+                      <mat-error>Log query is required</mat-error>
+                    }
+                  </mat-form-field>
+                }
+                <!-- LOKI: Log Exclusions -->
+                @if (form.get('source')?.value === 'LOKI') {
+                  <div class="exclusions-section" [formGroup]="form">
+                    <div class="exclusions-header">
+                      <div class="exclusions-title">
+                        <mat-icon class="exclusions-icon">block</mat-icon>
+                        <span>Log Exclusions</span>
+                        @if (logExclusionsArray.length > 0) {
+                          <span class="exclusions-badge">{{ logExclusionsArray.length }}</span>
+                        }
+                      </div>
+                      <span class="exclusions-hint">
+                        Lines matching any rule are silently dropped before analysis. No Loki finding is pushed for excluded lines.
+                        Shown as <strong>Exclusion!</strong> badge on the Agent Flows screen.
+                      </span>
+                      <button type="button" mat-stroked-button class="add-exclusion-btn"
+                        (click)="addExclusion()"
+                        matTooltip="Add a new exclusion rule">
+                        <mat-icon>add</mat-icon>
+                        Add Rule
+                      </button>
+                    </div>
+                    @if (logExclusionsArray.length === 0) {
+                      <div class="exclusions-empty">
+                        <mat-icon>filter_alt_off</mat-icon>
+                        No exclusion rules – all log lines are passed to analysis.
+                      </div>
+                    }
+                    <div class="exclusion-list" formArrayName="logExclusions">
+                      @for (excCtrl of logExclusionsArray.controls; track excCtrl; let i = $index) {
+                        <div class="exclusion-row-form"
+                          [formGroupName]="i"
+                          [class.exclusion-row-highlight]="highlightExclusionIndex === i">
+                          @if (highlightExclusionIndex === i) {
+                            <div class="exclusion-prefilled-hint">
+                              <mat-icon style="font-size:13px;height:13px;width:13px;">auto_fix_high</mat-icon>
+                              Pre-filled from finding evidence — review and adjust the pattern, then save.
+                            </div>
+                          }
+                          <mat-form-field appearance="outline" class="exclusion-match-field">
+                            <mat-label>Match</mat-label>
+                            <mat-select formControlName="match" aria-label="Match type">
+                              <mat-option value="contains">contains</mat-option>
+                              <mat-option value="equals">equals</mat-option>
+                            </mat-select>
+                            <mat-hint>How to compare the pattern against the log line</mat-hint>
+                          </mat-form-field>
+                          <mat-form-field appearance="outline" class="exclusion-pattern-field">
+                            <mat-label>Pattern</mat-label>
+                            <input matInput formControlName="pattern" aria-label="Pattern"
+                              placeholder="dry-run snapshot statistics"
+                              autocomplete="off" class="mono-input">
+                            <mat-hint>Literal string to match (case-sensitive)</mat-hint>
+                            @if (excCtrl.get('pattern')?.hasError('required')) {
+                              <mat-error>Pattern is required</mat-error>
+                            }
+                          </mat-form-field>
+                          <mat-form-field appearance="outline" class="exclusion-reason-field">
+                            <mat-label>Reason (optional)</mat-label>
+                            <input matInput formControlName="reason" aria-label="Reason"
+                              placeholder="e.g. Gitaly #6986 – remove once fixed"
+                              autocomplete="off">
+                            <mat-hint>Ticket/issue reference so the exclusion is not forgotten</mat-hint>
+                          </mat-form-field>
+                          <button type="button" mat-icon-button class="remove-exclusion-btn"
+                            (click)="removeExclusion(i)"
+                            matTooltip="Remove this exclusion rule"
+                            aria-label="Remove exclusion rule">
+                            <mat-icon>delete_outline</mat-icon>
+                          </button>
+                        </div>
+                      }
+                    </div>
+                  </div>
+                }
+                <!-- PROMETHEUS: PromQL query -->
+                @if (form.get('source')?.value === 'PROMETHEUS') {
+                  <mat-form-field appearance="outline" class="field-full">
+                    <mat-label>Metric Query (PromQL)</mat-label>
+                    <input matInput id="promql-query" formControlName="promqlQuery" aria-label="Metric Query (PromQL)"
+                      placeholder='{__name__=~"litellm_proxy.*"}'
+                      autocomplete="off" class="mono-input">
+                    <mat-hint>PromQL expression to fetch metrics. Example: <code>&#123;__name__=~"litellm_proxy.*"&#125;</code></mat-hint>
+                    @if (form.get('promqlQuery')?.hasError('required')) {
+                      <mat-error>PromQL query is required</mat-error>
+                    }
+                  </mat-form-field>
+                }
+                <!-- TEMPO: TraceQL query -->
+                @if (form.get('source')?.value === 'TEMPO') {
+                  <mat-form-field appearance="outline" class="field-full">
+                    <mat-label>TraceQL Query (optional)</mat-label>
+                    <input matInput id="traceql-query" formControlName="tempoQuery" aria-label="TraceQL Query (optional)"
+                      placeholder='{resource.service.name="my-service"}'
+                      autocomplete="off" class="mono-input">
+                    <mat-hint>TraceQL expression passed as <code>q=</code> to the Tempo search API. Leave blank to fetch all traces. Use <code>{{ '{' }}traces{{ '}' }}</code> placeholder in the LLM prompt.</mat-hint>
+                  </mat-form-field>
+                }
+                <!-- TEMPO: Span name filter -->
+                @if (form.get('source')?.value === 'TEMPO') {
+                  <mat-form-field appearance="outline" class="field-full">
+                    <mat-label>JSON Path Filter (optional)</mat-label>
+                    <input matInput id="tempo-json-filter" formControlName="tempoJsonFilter" aria-label="JSON Path Filter (optional)"
+                      placeholder="batches.*.scopeSpans.*.spans.*.name, **.attributes[key=sydafa.*]"
+                      autocomplete="off" class="mono-input">
+                    <mat-hint>
+                      Comma-separated dot-path glob patterns. <code>*</code> = single segment, <code>**</code> = any depth, <code>?</code> = single char.
+                      Use <code>path[field=glob]</code> to filter array elements by a sibling field value —
+                      e.g. <code>**.attributes[key=sydafa.*]</code> keeps only attributes whose key matches <code>sydafa.*</code> (full element kept).
+                      Leave blank to send the full raw trace JSON.
+                    </mat-hint>
+                  </mat-form-field>
+                }
+                <!-- TEMPO: Span Mode selector -->
+                @if (form.get('source')?.value === 'TEMPO') {
+                  <div class="tempo-span-mode-section">
+                    <div class="section-sub-title">
+                      <mat-icon>filter_list</mat-icon>
+                      Span Selection Mode
+                    </div>
+                    <div class="span-mode-selector">
+                      <button type="button" class="span-mode-card"
+                        [class.selected]="form.get('tempoSpanMode')?.value === 'ALL_SPANS'"
+                        (click)="form.patchValue({ tempoSpanMode: 'ALL_SPANS' })"
+                        (keydown.enter)="form.patchValue({ tempoSpanMode: 'ALL_SPANS' })">
+                        <mat-icon class="span-mode-icon">select_all</mat-icon>
+                        <div class="span-mode-info">
+                          <span class="span-mode-name">All Spans</span>
+                          <span class="span-mode-desc">Send every span fetched in the time window to the LLM.</span>
+                        </div>
+                        @if (form.get('tempoSpanMode')?.value === 'ALL_SPANS') {
+                          <mat-icon class="span-mode-check">check_circle</mat-icon>
+                        }
+                      </button>
+                      <button type="button" class="span-mode-card"
+                        [class.selected]="form.get('tempoSpanMode')?.value === 'RANDOM_SPANS'"
+                        (click)="form.patchValue({ tempoSpanMode: 'RANDOM_SPANS' })"
+                        (keydown.enter)="form.patchValue({ tempoSpanMode: 'RANDOM_SPANS' })">
+                        <mat-icon class="span-mode-icon">shuffle</mat-icon>
+                        <div class="span-mode-info">
+                          <span class="span-mode-name">Random Spans</span>
+                          <span class="span-mode-desc">Send a random sample of spans to the LLM. Reduces token usage when many spans are present.</span>
+                        </div>
+                        @if (form.get('tempoSpanMode')?.value === 'RANDOM_SPANS') {
+                          <mat-icon class="span-mode-check">check_circle</mat-icon>
+                        }
+                      </button>
+                    </div>
+                    @if (form.get('tempoSpanMode')?.value === 'RANDOM_SPANS') {
+                      <mat-form-field appearance="outline" class="field-number"
+                        >
+                        <mat-label>Random Span Count</mat-label>
+                        <input matInput id="tempo-random-span-count" type="number" formControlName="tempoRandomSpanCount" aria-label="Random Span Count" min="1" max="1000">
+                        <mat-hint>Number of spans to randomly sample per cycle</mat-hint>
+                        @if (form.get('tempoRandomSpanCount')?.hasError('min')) {
+                          <mat-error>Minimum 1</mat-error>
+                        }
+                      </mat-form-field>
+                    }
+                  </div>
+                }
+                <!-- TEMPO: Loki entry per span toggle -->
+                @if (form.get('source')?.value === 'TEMPO' && form.get('flowType')?.value === 'LLM') {
+                  <div class="loki-per-span-toggle">
+                    <mat-slide-toggle formControlName="lokiEntryPerSpan" color="primary">
+                      Loki entry per span
+                    </mat-slide-toggle>
+                    <span class="loki-per-span-hint">
+                      When enabled, one separate Loki log entry is pushed per span result (anomalous spans only)
+                      instead of a single aggregated entry. Requires the LLM to return a JSON array response.
+                    </span>
+                  </div>
+                }
+                <!-- TEMPO: JSON filter tester -->
+                @if (form.get('source')?.value === 'TEMPO') {
+                  <div class="span-filter-tester">
+                    <div class="span-filter-tester-header">
+                      <mat-icon>science</mat-icon>
+                      <span>Test JSON Filter</span>
+                      <span class="span-filter-tester-desc">
+                        Enter a Tempo Trace ID and Span ID (both visible in Grafana → Explore → Tempo → Table Format = Spans) to preview the filtered JSON that will be sent to the LLM.
+                      </span>
+                    </div>
+                    <!-- ── "Find first span" helper ──────────────────────────────── -->
+                    <div class="find-span-helper">
+                      <div class="find-span-helper-label">
+                        <mat-icon style="font-size:15px;height:15px;width:15px;vertical-align:middle;">search</mat-icon>
+                        Don't know the IDs? Run a live query to find the first matching span:
+                      </div>
+                      <!-- Quick-range shortcuts -->
+                      <div class="find-span-shortcuts">
+                        <span class="find-span-shortcuts-label">Quick range:</span>
+                        @for (s of findSpanShortcuts; track s) {
+                          <button
+                            type="button"
+                            class="shortcut-btn"
+                            [class.shortcut-active]="findSpanActiveShortcut === s.label"
+                            (click)="applyFindSpanShortcut(s)">
+                            {{ s.label }}
+                          </button>
+                        }
+                        <button type="button"
+                          class="shortcut-btn"
+                          [class.shortcut-active]="findSpanActiveShortcut === 'custom'"
+                          (click)="findSpanActiveShortcut = 'custom'">
+                          Custom…
+                        </button>
+                      </div>
+                      <!-- Custom date pickers (shown only when "Custom…" is active) -->
+                      @if (findSpanActiveShortcut === 'custom') {
+                        <div class="find-span-custom-dates">
+                          <div class="find-span-date-row">
+                            <label class="find-span-date-label" for="find-span-from-date">From</label>
+                            <input type="datetime-local"
+                              id="find-span-from-date"
+                              class="find-span-date-input"
+                              [(ngModel)]="findSpanFromLocal"
+                              [ngModelOptions]="{standalone: true}"
+                              (change)="onFindSpanCustomDateChange()">
+                            <span class="find-span-date-arrow">→</span>
+                            <label class="find-span-date-label" for="find-span-to-date">To <span class="find-span-date-hint">(empty = now)</span></label>
+                            <input type="datetime-local"
+                              id="find-span-to-date"
+                              class="find-span-date-input"
+                              [(ngModel)]="findSpanToLocal"
+                              [ngModelOptions]="{standalone: true}"
+                              (change)="onFindSpanCustomDateChange()">
+                          </div>
+                        </div>
+                      }
+                      <!-- Find button + error -->
+                      <div class="find-span-action-row">
+                        <button type="button" mat-stroked-button
+                          [disabled]="findingFirstSpan"
+                          (click)="findFirstSpan()"
+                          class="find-span-btn">
+                          @if (findingFirstSpan) {
+                            <mat-spinner diameter="14" style="display:inline-block;margin-right:6px;"></mat-spinner>
+                          }
+                          @if (!findingFirstSpan) {
+                            <mat-icon>travel_explore</mat-icon>
+                          }
+                          {{ findingFirstSpan ? 'Searching…' : 'Find first span' }}
+                        </button>
+                        <span class="find-span-hint">
+                          Uses the agent's TraceQL query ({{ (form.get('tempoQuery')?.value || '').trim() || '{}' }}) in the selected time range.
+                        </span>
+                      </div>
+                      @if (findFirstSpanError) {
+                        <div class="find-span-error">
+                          <mat-icon style="font-size:14px;height:14px;width:14px;vertical-align:middle;">error_outline</mat-icon>
+                          {{ findFirstSpanError }}
+                        </div>
+                      }
+                    </div>
+                    <!-- ── end find-span helper ──────────────────────────────────── -->
+                    <div class="span-filter-tester-input-row">
+                      <mat-form-field appearance="outline" class="field-trace-id">
+                        <mat-label>Trace ID</mat-label>
+                        <input matInput id="json-filter-trace-id"
+                          [(ngModel)]="jsonFilterTestTraceId"
+                          [ngModelOptions]="{standalone: true}"
+                          aria-label="Trace ID"
+                          placeholder="e.g. bb6a702cb7c72980297f0466da0a9809"
+                          autocomplete="off" class="mono-input">
+                        <mat-hint>Trace ID from Grafana Tempo</mat-hint>
+                      </mat-form-field>
+                      <mat-form-field appearance="outline" class="field-trace-id">
+                        <mat-label>Span ID</mat-label>
+                        <input matInput id="json-filter-span-id"
+                          [(ngModel)]="jsonFilterTestSpanId"
+                          [ngModelOptions]="{standalone: true}"
+                          aria-label="Span ID"
+                          placeholder="e.g. 569d0a2629e235d8"
+                          autocomplete="off" class="mono-input">
+                        <mat-hint>Span ID from Grafana Tempo (hex)</mat-hint>
+                      </mat-form-field>
+                      <button type="button" mat-raised-button color="accent"
+                        [disabled]="!jsonFilterTestTraceId.trim() || !jsonFilterTestSpanId.trim() || jsonFilterTesting"
+                        (click)="testJsonFilter()">
+                        @if (jsonFilterTesting) {
+                          <mat-spinner diameter="16" style="display:inline-block;margin-right:6px;"></mat-spinner>
+                        }
+                        @if (!jsonFilterTesting) {
+                          <mat-icon>play_arrow</mat-icon>
+                        }
+                        Test Filter
+                      </button>
+                      @if (jsonFilterTestResult || jsonFilterTestError) {
+                        <button type="button" mat-icon-button
+                          matTooltip="Clear results"
+                          (click)="clearJsonFilterTest()">
+                          <mat-icon>close</mat-icon>
+                        </button>
+                      }
+                    </div>
+                    <!-- Test error -->
+                    @if (jsonFilterTestError) {
+                      <div class="span-filter-test-error">
+                        <mat-icon>error_outline</mat-icon>
+                        {{ jsonFilterTestError }}
+                      </div>
+                    }
+                    <!-- Test results -->
+                    @if (jsonFilterTestResult) {
+                      <div class="span-filter-test-result">
+                        <div class="span-filter-test-summary">
+                          <mat-icon>info</mat-icon>
+                          Span <code>{{ jsonFilterTestResult.spanId }}</code>
+                          (trace <code>{{ jsonFilterTestResult.traceId }}</code>):
+                          @if (jsonFilterTestResult.filterActive) {
+                            original <strong>{{ jsonFilterTestResult.originalSizeBytes | number }}</strong> bytes
+                            → filtered <strong>{{ jsonFilterTestResult.filteredSizeBytes | number }}</strong> bytes
+                            (<strong>{{ jsonFilterTestResult.reductionPercent | number:'1.0-1' }}%</strong> reduction).
+                          }
+                          @if (!jsonFilterTestResult.filterActive) {
+                            No filter active – full raw JSON will be sent (<strong>{{ jsonFilterTestResult.originalSizeBytes | number }}</strong> bytes).
+                          }
+                          <button type="button" mat-stroked-button class="show-json-btn"
+                            (click)="showFilteredJson = !showFilteredJson">
+                            <mat-icon>{{ showFilteredJson ? 'visibility_off' : 'data_object' }}</mat-icon>
+                            {{ showFilteredJson ? 'Hide JSON' : 'Show filtered JSON' }}
+                          </button>
+                        </div>
+                        <!-- Filtered JSON popup -->
+                        @if (showFilteredJson) {
+                          <div class="filtered-json-popup">
+                            <div class="filtered-json-header">
+                              <span>
+                                <mat-icon>data_object</mat-icon>
+                                {{ jsonFilterTestResult.filterActive ? 'Filtered span JSON' : 'Full span JSON (no filter)' }}
+                                <span class="filtered-json-subtitle">
+                                  — this is what will be sent to the LLM for this span
+                                </span>
+                              </span>
+                              <div class="filtered-json-actions">
+                                <button type="button" mat-stroked-button
+                                  (click)="copyJsonToClipboard(jsonFilterTestResult.filteredJson)"
+                                  matTooltip="Copy JSON to clipboard">
+                                  <mat-icon>content_copy</mat-icon>
+                                  Copy
+                                </button>
+                                <button type="button" mat-icon-button (click)="showFilteredJson = false"
+                                  matTooltip="Close">
+                                  <mat-icon>close</mat-icon>
+                                </button>
+                              </div>
+                            </div>
+                            <pre class="filtered-json-content">{{ jsonFilterTestResult.filteredJson }}</pre>
+                          </div>
+                        }
+                      </div>
+                    }
+                  </div>
+                }
+              </div><!-- /tab-content -->
+            </mat-tab>
+            <!-- ══════════════════════════════════════════════════════════════════════
+            TAB 3 – Schedule
+            ══════════════════════════════════════════════════════════════════════ -->
+            <mat-tab>
+              <ng-template mat-tab-label>
+                <mat-icon class="tab-icon">schedule</mat-icon>
+                Schedule
+              </ng-template>
+              <div class="tab-content">
+                <div class="field-row">
+                  @if (form.get('flowType')?.value !== 'CONDITION') {
+                    <mat-form-field appearance="outline" class="field-number"
+                      >
+                      <mat-label>Window (minutes)</mat-label>
+                      <input matInput id="window-minutes" type="number" formControlName="windowMinutes" aria-label="Window (minutes)" min="1" max="1440">
+                      <mat-hint>Time window of data to analyze per cycle</mat-hint>
+                      @if (form.get('windowMinutes')?.hasError('required')) {
+                        <mat-error>Required</mat-error>
+                      }
+                      @if (form.get('windowMinutes')?.hasError('min')) {
+                        <mat-error>Minimum 1 minute</mat-error>
+                      }
+                    </mat-form-field>
+                  }
+                  <mat-form-field appearance="outline" class="field-number">
+                    <mat-label>Interval (seconds)</mat-label>
+                    <input matInput id="interval-seconds" type="number" formControlName="intervalSeconds" aria-label="Interval (seconds)" min="10">
+                    <mat-hint>How often to run the analysis</mat-hint>
+                    @if (form.get('intervalSeconds')?.hasError('required')) {
+                      <mat-error>Required</mat-error>
+                    }
+                    @if (form.get('intervalSeconds')?.hasError('min')) {
+                      <mat-error>Minimum 10 seconds</mat-error>
+                    }
+                  </mat-form-field>
+                  @if (form.get('source')?.value === 'LOKI' || form.get('source')?.value === 'OPENSEARCH') {
+                    <mat-form-field appearance="outline" class="field-number"
+                      >
+                      <mat-label>Max Log Lines</mat-label>
+                      <input matInput id="max-log-lines" type="number" formControlName="maxLines" aria-label="Max Log Lines" min="1" max="10000">
+                      <mat-hint>Max lines scanned per cycle</mat-hint>
+                      @if (form.get('maxLines')?.hasError('required')) {
+                        <mat-error>Required</mat-error>
+                      }
+                      @if (form.get('maxLines')?.hasError('min')) {
+                        <mat-error>Minimum 1</mat-error>
+                      }
+                    </mat-form-field>
+                  }
+                </div>
+                @if (form.get('flowType')?.value !== 'CONDITION' && form.get('windowMinutes')?.value && form.get('intervalSeconds')?.value) {
+                  <div class="schedule-summary"
+                    >
+                    <mat-icon>info</mat-icon>
+                    Analyzes <strong>{{ form.get('windowMinutes')?.value }} minutes</strong> of data
+                    every <strong>{{ form.get('intervalSeconds')?.value }} seconds</strong>
+                    ({{ (form.get('intervalSeconds')?.value / 60) | number:'1.0-1' }} min).
+                    @if (form.get('windowMinutes')?.value * 60 > form.get('intervalSeconds')?.value) {
+                      <span class="overlap-warning"
+                        >
+                        &#9888; Window is larger than interval – windows will overlap.
+                      </span>
+                    }
+                  </div>
+                }
+                @if (form.get('flowType')?.value === 'CONDITION' && form.get('intervalSeconds')?.value) {
+                  <div class="schedule-summary">
+                    <mat-icon>info</mat-icon>
+                    Evaluates conditions every <strong>{{ form.get('intervalSeconds')?.value }} seconds</strong>
+                    ({{ (form.get('intervalSeconds')?.value / 60) | number:'1.0-1' }} min).
+                    Prometheus instant queries return current metric values at evaluation time.
+                  </div>
+                }
+                @if (form.get('flowType')?.value === 'JUDGING' && form.get('intervalSeconds')?.value && form.get('judgmentLimit')?.value) {
+                  <div class="schedule-summary">
+                    <mat-icon>scale</mat-icon>
+                    Analyzes <strong>{{ form.get('judgmentLimit')?.value }}</strong> LLM log entries for judgment
+                    every <strong>{{ form.get('intervalSeconds')?.value }} seconds</strong>
+                    ({{ (form.get('intervalSeconds')?.value / 60) | number:'1.0-1' }} min).
+                    Uses <strong>{{ form.get('verifierModel')?.value || 'verifier model' }}</strong> and judges with
+                    <strong>{{ form.get('judgmentModel')?.value || 'judgment model' }}</strong>.
+                  </div>
+                }
+                @if (form.get('flowType')?.value === 'LLM_LOG_JS' && form.get('intervalSeconds')?.value && form.get('judgmentLimit')?.value) {
+                  <div class="schedule-summary">
+                    <mat-icon>data_object</mat-icon>
+                    Evaluates <strong>{{ form.get('judgmentLimit')?.value }}</strong> LLM log rows via JavaScript
+                    every <strong>{{ form.get('intervalSeconds')?.value }} seconds</strong>
+                    ({{ (form.get('intervalSeconds')?.value / 60) | number:'1.0-1' }} min).
+                    @if (form.get('sqlQuery')?.value) {
+                      <span>SQL filter: <code>{{ form.get('sqlQuery')?.value }}</code></span>
+                    }
+                  </div>
+                }
+              </div><!-- /tab-content -->
+            </mat-tab>
+            <!-- ══════════════════════════════════════════════════════════════════════
+            TAB 4 – Loki Reporting
+            ══════════════════════════════════════════════════════════════════════ -->
+            <mat-tab>
+              <ng-template mat-tab-label>
+                <mat-icon class="tab-icon">article</mat-icon>
+                Loki Reporting
+              </ng-template>
+              <div class="tab-content">
+                <div class="field-row">
+                  <mat-form-field appearance="outline" class="field-severity">
+                    <mat-label>Loki Entry Severity</mat-label>
+                    <mat-select formControlName="lokiSeverity">
+                      <mat-option value="debug">Debug</mat-option>
+                      <mat-option value="info">Info</mat-option>
+                      <mat-option value="warn">Warning</mat-option>
+                      <mat-option value="error">Error</mat-option>
+                      <mat-option value="critical">Critical</mat-option>
+                    </mat-select>
+                    <mat-hint>
+                      Log level written to Loki when this flow finds anomalies (<code>ANOMALIES_FOUND</code>).
+                    </mat-hint>
+                  </mat-form-field>
+                </div>
+                <mat-form-field appearance="outline" class="field-full">
+                  <mat-label>Loki Message (optional)</mat-label>
+                  <input matInput id="loki-message" formControlName="lokiMessage" aria-label="Loki Message (optional)"
+                    placeholder="e.g. Anomalies found in LOKI analysis for flow 'my-flow'"
+                    autocomplete="off">
+                  <mat-hint>
+                    Custom message written to the Loki log body when anomalies are found.
+                    Leave blank to use the auto-generated default:
+                    <em>Anomalies found in {{ '{' }}SOURCE{{ '}' }} analysis for flow '{{ '{' }}name{{ '}' }}'</em>.
+                  </mat-hint>
+                </mat-form-field>
+              </div><!-- /tab-content -->
+            </mat-tab>
+          </mat-tab-group>
+        </form>
+      }
+    </div>

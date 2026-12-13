@@ -1,0 +1,57 @@
+# Debian-based Dockerfile for ORBIT backend
+# Pre-built JAR is copied from host
+#
+# Build instructions:
+# 1. Build the JAR locally: cd backend-java && ./gradlew bootJar
+# 2. Build Docker image: cd docker && docker build -f Dockerfile.backend -t orbit-backend ..
+
+FROM eclipse-temurin:17-jre
+
+# LOCAL DEBUGGING ONLY: APT_INSECURE=true disables TLS verification for apt (e.g. behind a
+# TLS-intercepting proxy). Off by default; never set it for CI/release builds.
+ARG APT_INSECURE=false
+RUN if [ "$APT_INSECURE" = "true" ]; then \
+        printf 'Acquire::https::Verify-Peer "false";\nAcquire::https::Verify-Host "false";\n' \
+            > /etc/apt/apt.conf.d/99insecure; \
+    fi && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends \
+        curl \
+        ca-certificates && \
+    rm -f /etc/apt/apt.conf.d/99insecure && \
+    rm -rf /var/lib/apt/lists/*
+
+# Optional: trust private CA certificates. Put *.crt files (PEM) into docker/certs/
+# before building (the directory content is git-ignored). Needed only when the
+# monitoring/LLM endpoints use a private CA. Public CAs work out of the box.
+COPY docker/certs/ /tmp/extra-certs/
+RUN for crt in /tmp/extra-certs/*.crt; do \
+        [ -e "$crt" ] || continue; \
+        keytool -import -trustcacerts -noprompt \
+            -alias "extra-$(basename "$crt" .crt)" \
+            -file "$crt" \
+            -keystore "$JAVA_HOME/lib/security/cacerts" \
+            -storepass changeit; \
+    done; \
+    rm -rf /tmp/extra-certs
+
+WORKDIR /app
+
+# Create non-root user and runtime-persistence directory
+RUN groupadd -r spring && useradd -r -g spring spring && \
+    chown -R spring:spring /app && \
+    mkdir -p /data/orbit && chown -R spring:spring /data/orbit
+USER spring:spring
+
+# Copy the pre-built jar from host
+COPY backend-java/build/libs/*.jar app.jar
+
+# Expose port
+EXPOSE 38080
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=3s --start-period=60s --retries=3 \
+    CMD curl -f http://localhost:38080/orbit/api/status || exit 1
+
+# Run the application
+ENTRYPOINT ["java", "-jar", "app.jar"]

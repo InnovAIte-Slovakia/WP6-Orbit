@@ -1,0 +1,46 @@
+{{/*
+RBAC for the runtime agents ConfigMap — only rendered in configmap persistence mode.
+
+The backend reads/writes the UI-owned runtime agent config through the Kubernetes
+API using its ServiceAccount, so the pod needs no writable volume at all:
+no PVC, no RWO/RWX choice, no NFS client on workers, no node pinning —
+plain unpinned zero-downtime rolling updates.
+
+The get/update verbs are pinned to the single ConfigMap name; create cannot be
+restricted by resourceName (first-boot seeding needs it) but is namespace-scoped.
+*/}}
+{{- if eq .Values.backend.config.agentsPersistenceMode "configmap" }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "orbit.fullname" . }}-agents-runtime
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orbit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backend
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["{{ .Values.backend.config.agentsRuntimeConfigMapName }}"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "orbit.fullname" . }}-agents-runtime
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orbit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backend
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "orbit.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "orbit.fullname" . }}-agents-runtime
+{{- end }}

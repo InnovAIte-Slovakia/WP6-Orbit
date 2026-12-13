@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE suppressions PUBLIC
+        "-//Checkstyle//DTD SuppressionFilter Configuration 1.2//EN"
+        "https://checkstyle.org/dtds/suppressions_1_2.dtd">
+<!--
+  Checkstyle suppressions for orbit-backend.
+
+  - VisibilityModifier under src/test/**: package-private test fixtures
+    (e.g. @TempDir fields, in-memory recording test doubles) are idiomatic in
+    JUnit 5 tests; requiring private fields + accessors there adds noise without
+    safety value.
+-->
+<suppressions>
+    <suppress checks="VisibilityModifier" files="[/\\]src[/\\]test[/\\]" />
+</suppressions>

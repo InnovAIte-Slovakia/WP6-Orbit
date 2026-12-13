@@ -1,0 +1,187 @@
+version: '3.8'
+
+
+services:
+  # Backend Java Spring Boot Application
+  backend:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.backend
+      args:
+        APT_INSECURE: ${APT_INSECURE:-false}
+    container_name: orbit-backend
+    environment:
+      # Server configuration
+      SERVER_PORT: 38080
+      SERVER_SERVLET_CONTEXT_PATH: /orbit
+      # LLM API configuration
+      LLM_API_URL: ${LLM_API_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_API_MODEL: ${LLM_API_MODEL:-Gemma4-31b}
+      LLM_API_MODELS: ${LLM_API_MODELS:-Gemma4-31b,qwen3.6-35b-a3b,agent_qwen3.6-27b,Mistral-Small-3.2-24B-Instruct,agent_omnicoder-9b,glm-5.3-flash,qwen3.8-flash-next}
+      LLM_API_TIMEOUT: ${LLM_API_TIMEOUT:-300000}
+      LLM_API_MODEL_TIMEOUTS: ${LLM_API_MODEL_TIMEOUTS:-agent_omnicoder-9b=900000}
+      LLM_API_MAX_TIMEOUT_RETRIES: ${LLM_API_MAX_TIMEOUT_RETRIES:-1}
+      # Optional: extra CA certificates (file/dir, comma or ':' separated) added to the JVM trust store
+      ORBIT_TLS_CA_CERT_PATH: ${ORBIT_TLS_CA_CERT_PATH:-}
+      # Monitoring – Prometheus (app)
+      PROMETHEUS_URL: ${PROMETHEUS_URL:-}
+      PROMETHEUS_USERNAME: ${PROMETHEUS_USERNAME:-}
+      PROMETHEUS_PASSWORD: ${PROMETHEUS_PASSWORD:-}
+      # Monitoring – Prometheus (infra)
+      PROMETHEUS_INFRA_URL: ${PROMETHEUS_INFRA_URL:-}
+      PROMETHEUS_INFRA_USERNAME: ${PROMETHEUS_INFRA_USERNAME:-}
+      PROMETHEUS_INFRA_PASSWORD: ${PROMETHEUS_INFRA_PASSWORD:-}
+      # Monitoring – Loki
+      LOKI_URL: ${LOKI_URL:-}
+      LOKI_USERNAME: ${LOKI_USERNAME:-}
+      LOKI_PASSWORD: ${LOKI_PASSWORD:-}
+      # Monitoring – Tempo (direct HTTP API, preferred)
+      TEMPO_URL: ${TEMPO_URL:-}
+      TEMPO_TOKEN: ${TEMPO_TOKEN:-}
+      TEMPO_USERNAME: ${TEMPO_USERNAME:-}
+      TEMPO_PASSWORD: ${TEMPO_PASSWORD:-}
+      TEMPO_POLL_INTERVAL_SECONDS: ${TEMPO_POLL_INTERVAL_SECONDS:-30}
+      # Monitoring – Grafana proxy fallback for Tempo
+      GRAFANA_URL: ${GRAFANA_URL:-}
+      GRAFANA_TOKEN: ${GRAFANA_TOKEN:-}
+      GRAFANA_USERNAME: ${GRAFANA_USERNAME:-}
+      GRAFANA_PASSWORD: ${GRAFANA_PASSWORD:-}
+      TEMPO_DATASOURCE_UID: ${TEMPO_DATASOURCE_UID:-Tempo}
+      # Orbit-agent Loki telemetry labels
+      ORBIT_PROJECT: ${ORBIT_PROJECT:-orbit}
+      # Local builds default to local-dev so they are distinguishable from
+      # deployed (dev/staging/prod) runs in Loki. Set to dev/staging/prod to
+      # mirror a deployed environment if you intentionally want that.
+      ORBIT_ENVIRONMENT: ${ORBIT_ENVIRONMENT:-local-dev}
+      ORBIT_VERSION: ${ORBIT_VERSION:-unknown}
+      # Telemetry identity (logback stdout field + Micrometer label). Keep in
+      # sync with ORBIT_ENVIRONMENT so both Loki paths carry the same label.
+      ORBIT_TELEMETRY_ENVIRONMENT: ${ORBIT_TELEMETRY_ENVIRONMENT:-local-dev}
+      # Keycloak (JWT validation). Same realm the UI logs in to (frontend environment.prod.ts).
+      # Public URLs, not secrets. Without them the backend runs in open mode: the management
+      # endpoints are unprotected and /api/access-tokens does not exist (404), even though the UI
+      # shows the Access tokens screen. Set both to empty in docker/.env for fully open local dev
+      # (and use a non-production UI build).
+      KEYCLOAK_ISSUER_URI: ${KEYCLOAK_ISSUER_URI-}
+      KEYCLOAK_JWK_SET_URI: ${KEYCLOAK_JWK_SET_URI-}
+      # Orbit database (the orbit-db container below). Access tokens live there; the schema is
+      # created and migrated by Flyway at backend startup. Host/port are fixed to the compose service:
+      # a DB_HOST=localhost left over in docker/.env would point the container at itself.
+      DB_ENABLED: "true"
+      DB_HOST: orbit-db
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-orbit}
+      DB_SCHEMA: ${DB_SCHEMA:-orbit}
+      DB_USERNAME: ${DB_USERNAME:-orbit}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required - run docker/build-and-run.sh or set it in docker/.env}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
+      DB_SSL_MODE: disable
+      # Orbit Logs Database Configuration (read-only)
+      DB_ORBIT_LOGS_HOST: ${DB_ORBIT_LOGS_HOST:-}
+      DB_ORBIT_LOGS_PORT: ${DB_ORBIT_LOGS_PORT:-5432}
+      DB_ORBIT_LOGS_NAME: ${DB_ORBIT_LOGS_NAME:-orbit_logs}
+      DB_ORBIT_LOGS_USERNAME: ${DB_ORBIT_LOGS_USERNAME:-orbit_user}
+      DB_ORBIT_LOGS_PASSWORD: ${DB_ORBIT_LOGS_PASSWORD:-}
+      DB_ORBIT_LOGS_POOL_SIZE: ${DB_ORBIT_LOGS_POOL_SIZE:-5}
+      DB_ORBIT_LOGS_SSL_MODE: ${DB_ORBIT_LOGS_SSL_MODE:-disable}
+      # OpenSearch configuration
+      OPENSEARCH_URL: ${OPENSEARCH_URL:-}
+      OPENSEARCH_USERNAME: ${OPENSEARCH_USERNAME:-}
+      OPENSEARCH_PASSWORD: ${OPENSEARCH_PASSWORD:-}
+      OPENSEARCH_DEFAULT_INDEX: ${OPENSEARCH_DEFAULT_INDEX:-logs-*-infra}
+      OPENSEARCH_POLL_INTERVAL_SECONDS: ${OPENSEARCH_POLL_INTERVAL_SECONDS:-15}
+      # Trust all certificates for development (use only for internal certs)
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStoreType=JKS -Djdk.tls.client.disableHostVerification=true
+      # ── Agent persistence mode ──────────────────────────────────────────────
+      # git                 — AS-IS: load/save through /config/agents.yml (Git source).
+      #                       UI edits survive restarts only as long as the container
+      #                       is not recreated (bind-mounted file is read-only here).
+      # runtime-persistence — UI edits go to the named volume at /data/orbit/
+      #                       runtime-agents.yml and survive container restarts.
+      #                       On first boot the Git source is read as the seed.
+      AGENTS_PERSISTENCE_MODE: ${AGENTS_PERSISTENCE_MODE:-runtime-persistence}
+      AGENTS_RUNTIME_PERSISTENCE_PATH: /data/orbit/runtime-agents.yml
+    volumes:
+      # Git-source agents.yml — mounted read-only so it is never overwritten by the app.
+      # Edit backend-java/config/agents.yml in git; changes take effect on next
+      # container recreation (first-boot seed for runtime-persistence mode).
+      - ../backend-java/config/agents.yml:/config/agents.yml:ro
+      # Writable named volume for runtime-persistence mode.
+      # Survives `docker compose restart`; destroyed only by `docker compose down -v`.
+      - orbit_runtime_data:/data/orbit
+    ports:
+      - "${BACKEND_PORT:-38080}:38080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - orbit-network
+    # Start after the database is accepting connections. The backend also tolerates a database that
+    # comes up later (it retries the migration), so this is an ordering nicety, not a hard need.
+    depends_on:
+      orbit-db:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:38080/orbit/api/status || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # Orbit's own PostgreSQL database (personal access tokens). Stock image, pulled not built.
+  # The password is never committed: DB_PASSWORD comes from docker/.env (gitignored), which
+  # build-and-run.sh generates on first run. The port is NOT published. To reach the database from
+  # the host, add to docker/docker-compose.override.yml (gitignored):
+  #   services: { orbit-db: { ports: ["127.0.0.1:55432:5432"] } }
+  # or use: docker exec -it orbit-db psql -U orbit orbit
+  orbit-db:
+    image: postgres:16-alpine
+    container_name: orbit-db
+    environment:
+      POSTGRES_DB: ${DB_NAME:-orbit}
+      POSTGRES_USER: ${DB_USERNAME:-orbit}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required - run docker/build-and-run.sh or set it in docker/.env}
+    volumes:
+      # Survives restarts; destroyed only by `docker compose down -v` (which deletes all tokens).
+      - orbit_db_data:/var/lib/postgresql/data
+    networks:
+      - orbit-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # Frontend Angular Application with Nginx
+  frontend:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.frontend
+    container_name: orbit-frontend
+    ports:
+      - "${FRONTEND_PORT:-38081}:38081"
+    depends_on:
+      - backend
+    networks:
+      - orbit-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:38081/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+networks:
+  orbit-network:
+    driver: bridge
+
+volumes:
+  # Orbit database (access tokens). Destroyed only with `docker compose down -v`.
+  orbit_db_data:
+  # Persistent storage for runtime-edited agent configuration.
+  # Survives container restarts; destroyed only with `docker compose down -v`.
+  orbit_runtime_data:

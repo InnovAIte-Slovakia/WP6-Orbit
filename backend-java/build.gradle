@@ -1,0 +1,276 @@
+buildscript {
+    ext {
+        springBootVersion = "4.2.0"
+        lombok = "1.18.48"
+    }
+    repositories {
+        // repo1.maven.org works in this environment (repo.maven.apache.org has TLS issues)
+        maven {
+            url "https://repo1.maven.org/maven2"
+            allowInsecureProtocol = false
+        }
+        mavenCentral {
+            allowInsecureProtocol = false
+        }
+    }
+    dependencies {
+        classpath "org.springframework.boot:spring-boot-gradle-plugin:${springBootVersion}"
+        classpath "io.spring.gradle:dependency-management-plugin:1.1.7"
+        if (System.getenv('CI') || project.hasProperty('ci')) {
+            classpath "com.github.spotbugs.snom:spotbugs-gradle-plugin:6.5.15"
+            classpath "org.owasp:dependency-check-gradle:13.0.0"
+        }
+    }
+}
+
+// Compiler lint flags applied after project evaluation (same pattern as
+// knowledge-extractor-java).
+allprojects {
+    gradle.projectsEvaluated {
+        tasks.withType(JavaCompile) {
+            options.compilerArgs << "-Xlint:unchecked" << "-Xlint:deprecation"
+        }
+    }
+}
+
+apply plugin: 'java'
+apply plugin: 'java-library'
+apply plugin: 'org.springframework.boot'
+apply plugin: 'io.spring.dependency-management'
+
+repositories {
+    mavenLocal()
+    // repo1.maven.org works in this environment (repo.maven.apache.org has TLS issues)
+    maven {
+        url "https://repo1.maven.org/maven2"
+        allowInsecureProtocol = false
+    }
+    mavenCentral {
+        allowInsecureProtocol = false
+    }
+}
+
+dependencies {
+    implementation(enforcedPlatform("org.springframework.boot:spring-boot-dependencies:${springBootVersion}"))
+
+    // Spring Boot Starters
+    implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'org.springframework.boot:spring-boot-starter-validation'
+    implementation 'org.springframework.boot:spring-boot-starter-security'
+    implementation 'org.springframework.boot:spring-boot-starter-oauth2-resource-server'
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+
+    // Swagger / OpenAPI documentation
+    implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.1'
+
+    // LLM integration - Generic OpenAI-compatible API
+    // Monitoring services use java.net.http.HttpClient (built-in, no extra dep needed)
+    implementation 'com.squareup.okhttp3:okhttp:5.5.1'
+    implementation 'com.fasterxml.jackson.core:jackson-databind'
+    // Spring Boot 4 auto-configures Jackson 3 (tools.jackson); this restores the Jackson 2 ObjectMapper bean
+    // that Orbit code injects. Drop it after migrating to tools.jackson.
+    implementation 'org.springframework.boot:spring-boot-jackson2'
+
+    // -------------------------------------------------------------------------
+    // Database - PostgreSQL JDBC (vanilla JDBC, no Hibernate). Schema is managed by Flyway
+    // (migrations in src/main/resources/db/migration), called directly on the Orbit DataSource.
+    // -------------------------------------------------------------------------
+    implementation 'org.postgresql:postgresql:42.7.15'
+    implementation 'org.springframework.boot:spring-boot-starter-jdbc'
+    // Flyway version is overridden below (resolutionStrategy) to be newer than the Spring Boot BOM.
+    // FlywayAutoConfiguration stays excluded (two DataSources).
+    implementation 'org.flywaydb:flyway-core'
+    implementation 'org.flywaydb:flyway-database-postgresql'
+
+    // JavaScript engine for JS flow type (Nashorn was removed in Java 15+).
+    // Rhino is a pure-Java JS engine that works on any JVM without GraalVM.
+    // Resolved from Maven Central so dependency scanners / Dependabot / SBOM tooling can track it.
+    // 1.7.15 is affected by CVE-2025-66453 (toFixed DoS); 1.9.2 has no known advisories.
+    // Keep the deny-all ClassShutter in JsScriptSandbox - it is the load-bearing sandbox control.
+    implementation 'org.mozilla:rhino:1.9.2'
+
+    // -------------------------------------------------------------------------
+    // Telemetry — Ashlin TELEMETRY_STANDARDS.md
+    // Micrometer / OpenTelemetry / Micrometer Tracing versions are managed by the Spring Boot BOM.
+    // -------------------------------------------------------------------------
+
+    // Metrics: Micrometer → Prometheus (exposes /actuator/prometheus scrape endpoint)
+    implementation 'io.micrometer:micrometer-registry-prometheus'
+
+    // Tracing: OpenTelemetry API + OTLP HTTP exporter
+    // (gRPC NOT used — not exposed on public Ashlin ingress per TELEMETRY_STANDARDS.md)
+    // Spring Boot 3.2 OtlpAutoConfiguration wires OtlpHttpSpanExporter automatically via
+    // management.otlp.tracing.endpoint — no SDK init or autoconfigure extension needed.
+    // opentelemetry-sdk and opentelemetry-sdk-extension-autoconfigure removed: the SDK is
+    // initialised by Spring Boot's OtlpTracingConfigurations; the autoconfigure extension
+    // requires AutoConfiguredOpenTelemetrySdk.initialize() which is never called here.
+    // The unified opentelemetry-exporter-otlp includes HTTP support.
+    implementation 'io.opentelemetry:opentelemetry-api'
+    implementation 'io.opentelemetry:opentelemetry-exporter-otlp'
+
+    // Micrometer tracing bridge — bridges OTel spans into Micrometer tracing API.
+    // Injects traceId/spanId into SLF4J MDC automatically for log correlation.
+    implementation 'io.micrometer:micrometer-tracing-bridge-otel'
+
+    // Logback JSON encoder for structured log lines (Tier 3 log body per TELEMETRY_STANDARDS.md)
+    implementation 'net.logstash.logback:logstash-logback-encoder:9.0'
+
+    // Lombok
+    compileOnly "org.projectlombok:lombok:${lombok}"
+    annotationProcessor "org.projectlombok:lombok:${lombok}"
+
+    // Testing — versions managed by the Spring Boot BOM
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testImplementation 'org.mockito:mockito-junit-jupiter'
+    // Jackson 2 JavaTimeModule: Orbit code and tests still use com.fasterxml.jackson (Boot 4 defaults to Jackson 3)
+    testImplementation 'com.fasterxml.jackson.datatype:jackson-datatype-jsr310'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+group = 'sk.innovaite'
+version = '1.0.0-SNAPSHOT'
+description = 'InnovAIte ORBIT Backend'
+
+configurations.all {
+    resolutionStrategy {
+        cacheChangingModulesFor 0, 'seconds'
+        // Override BOM-managed versions where a newer release is wanted.
+        eachDependency { DependencyResolveDetails d ->
+            if (d.requested.group == 'org.flywaydb') {
+                d.useVersion '13.14.0'
+            }
+            if (d.requested.group == 'org.postgresql' && d.requested.name == 'postgresql') {
+                d.useVersion '42.7.15'
+            }
+        }
+    }
+}
+
+java.sourceCompatibility = JavaVersion.VERSION_17
+java.targetCompatibility = JavaVersion.VERSION_17
+
+tasks.withType(JavaCompile) {
+    options.encoding = 'UTF-8'
+}
+
+// Reproducible builds
+tasks.withType(AbstractArchiveTask) {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
+// No need for plain jar
+jar {
+    enabled = false
+}
+
+bootJar {
+    layered {}
+    manifest {
+        attributes(
+            'Project-Name': project.name,
+            'Implementation-Vendor': 'InnovAIte',
+            'Implementation-Title': 'ORBIT Backend'
+        )
+    }
+}
+
+// =============================================================================
+// Code quality & security verification
+// Core plugins (jacoco, checkstyle) always available — no extra classpath.
+// SpotBugs + OWASP only loaded in CI (require network to resolve their plugins).
+// Local: ./gradlew bootJar test   — quality plugins skipped automatically.
+// CI:    ./gradlew bootJar test   — CI=true env var activates all plugins.
+// =============================================================================
+apply plugin: 'checkstyle'
+
+// JaCoCo requires network to download its agent — only activate in CI where
+// the corporate Maven proxy is available.
+def isCi = System.getenv('CI') || project.hasProperty('ci')
+
+if (isCi) {
+    apply plugin: 'jacoco'
+    apply plugin: 'com.github.spotbugs'
+    apply plugin: 'org.owasp.dependencycheck'
+}
+
+if (isCi) {
+    jacoco {
+        toolVersion = "0.8.16"
+    }
+
+    test {
+        useJUnitPlatform()
+        finalizedBy 'jacocoTestReport'
+    }
+
+    jacocoTestReport {
+        dependsOn test
+        onlyIf { file("${buildDir}/jacoco/test.exec").exists() }
+        reports {
+            xml.required = true
+            html.required = true
+            csv.required = false
+        }
+    }
+} else {
+    test {
+        useJUnitPlatform()
+    }
+}
+
+checkstyle {
+    toolVersion = "14.5.0"
+    configFile = file('checkstyle.xml')
+    maxErrors = 0
+    maxWarnings = 50
+}
+checkstyleMain {
+    reports {
+        xml.required = true
+        html.required = true
+    }
+}
+checkstyleTest {
+    reports {
+        xml.required = true
+        html.required = true
+    }
+}
+
+if (System.getenv('CI') || project.hasProperty('ci')) {
+    spotbugs {
+        toolVersion = "4.10.5"
+        effort = com.github.spotbugs.snom.Effort.valueOf('DEFAULT')
+        reportLevel = com.github.spotbugs.snom.Confidence.valueOf('MEDIUM')
+        excludeFilter = file("${rootProject.projectDir}/config/spotbugs/exclude.xml")
+    }
+    // The Spring Boot BOM manages an older commons-lang3 than SpotBugs 4.10.x needs
+    // (org.apache.commons.lang3.Strings, added in 3.18), so override it for the SpotBugs classpath only.
+    configurations.matching { it.name.startsWith('spotbugs') }.configureEach {
+        resolutionStrategy.eachDependency { DependencyResolveDetails d ->
+            if (d.requested.group == 'org.apache.commons' && d.requested.name == 'commons-lang3') {
+                d.useVersion '3.22.0'
+            }
+        }
+    }
+    spotbugsMain {
+        reports {
+            xml.required = true
+            html.required = true
+        }
+    }
+    spotbugsTest {
+        reports {
+            xml.required = true
+            html.required = true
+        }
+    }
+
+    dependencyCheck {
+        failBuildOnCVSS = 11
+        analyzers {
+            assemblyEnabled = false
+        }
+    }
+}

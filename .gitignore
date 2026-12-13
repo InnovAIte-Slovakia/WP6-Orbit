@@ -1,0 +1,28 @@
+.idea/
+.gradle/
+build/
+
+# Dependencies
+frontend/node_modules/
+
+# Angular build artifacts
+frontend/dist/
+frontend/.angular/
+
+# Local environment files with secrets — never commit
+docker/.env
+.env
+docker/docker-compose.override.yml
+# Private CA certificates for local/internal image builds — never commit
+docker/certs/*
+!docker/certs/.gitkeep
+*.crt
+*.pem
+
+
+# Emacs undo-tree history files
+*~undo-tree~
+
+
+# SonarScanner working directory
+.scannerwork/

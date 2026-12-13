@@ -1,0 +1,70 @@
+===========================================================================
+  ORBIT — Helm Chart  {{ .Chart.Version }}
+===========================================================================
+
+Release:   {{ .Release.Name }}
+Namespace: {{ .Release.Namespace }}
+
+--- Components deployed ---
+
+  Backend (Spring Boot Java 17)
+    Service: {{ include "orbit.backendServiceName" . }}:{{ .Values.backend.service.port }}
+    Context: /orbit
+    Liveness:  GET /orbit/api/status
+    Readiness: GET /orbit/actuator/health
+    Metrics:   GET /orbit/actuator/prometheus
+    Config:    /config/agents.yml (PVC — edited at runtime via the UI)
+
+  Frontend (Angular SPA + Nginx)
+    Service: {{ include "orbit.frontendServiceName" . }}:{{ .Values.frontend.service.port }}
+    Health:  GET /health
+    Nginx reverse-proxies /api/, SSE streams, and /ws/ to the backend.
+
+{{- if .Values.ingress.enabled }}
+
+--- Ingress (Istio VirtualService) ---
+
+  URL: http://{{ .Values.ingress.host }}/
+  Gateway: {{ .Values.ingress.gateway | default "istio-system/istio-gw" }}
+
+  NOTE: External access is via the Istio ingress gateway. The nginx inside
+  the frontend pod handles API/SSE/WebSocket proxying to the backend.
+
+{{- else }}
+
+--- No Ingress (disabled) ---
+
+  Access the frontend via port-forward:
+    kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "orbit.frontendServiceName" . }} 38081:{{ .Values.frontend.service.port }}
+  Then open: http://localhost:38081/
+
+{{- end }}
+
+--- Secrets ---
+
+  Real credentials must be injected via a SealedSecret
+  (templates/sealedsecret.yaml, values under sealedSecret.encryptedData in your
+  deployment config). kubeseal the values first:
+
+    kubeseal --cert sealed-secrets-cert.pem --namespace {{ .Release.Namespace }} \
+      --name orbit-secrets --format yaml < secret-input.yaml
+
+  Keep secrets.create=false so ArgoCD and the sealed-secrets controller
+  do not fight over ownership of the Secret.
+
+--- First-run checklist ---
+
+  1. Verify pods are Running/Ready:
+       kubectl -n {{ .Release.Namespace }} get pods
+
+  2. Check the backend seeded /config/agents.yml:
+       kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "orbit.fullname" . }}-backend -- cat /config/agents.yml | head
+
+3. Verify telemetry (Prometheus scrape + Tempo traces):
+        Grafana → Explore → Tempo → {resource.service.name="orbit-agent"}
+        Grafana → Explore → Prometheus → http_server_requests_seconds_count{service="orbit-agent"}
+
+  4. Test the UI:
+       Open http://{{ .Values.ingress.host }}/
+
+===========================================================================

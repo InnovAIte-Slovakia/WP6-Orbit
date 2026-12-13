@@ -1,0 +1,16 @@
+{{/*
+Seed config for agents.yml — served read-only at /config to the backend pod.
+On first boot the init container copies it to /data/orbit/runtime-agents.yml
+(the UI-owned RWX/RWO runtime volume); the app persists UI edits there.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "orbit.fullname" . }}-agents-seed
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orbit.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backend
+data:
+  agents.yml: |
+{{ .Files.Get "config/agents.yml" | indent 4 }}

@@ -1,0 +1,140 @@
+<!-- ── Top Navigation Toolbar ─────────────────────────────────────────── -->
+<mat-toolbar color="primary">
+  <a routerLink="/" class="toolbar-logo" matTooltip="ORBIT Home" matTooltipPosition="below">
+    <!-- Animated orbital ring icon -->
+    <div class="orbit-icon-wrap">
+      <div class="orbit-ring"></div>
+      <div class="orbit-ring-2"></div>
+      <mat-icon>satellite_alt</mat-icon>
+    </div>
+    <span class="logo-text">ORBIT</span>
+  </a>
+
+  <!-- ── Navigation Links ──────────────────────────────────────────── -->
+  <nav class="toolbar-nav">
+    <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{exact:true}" class="nav-link" matTooltip="Home">
+      <mat-icon>home</mat-icon>
+      <span>Home</span>
+    </a>
+    <a routerLink="/hitparade" routerLinkActive="active" class="nav-link" matTooltip="Hit Parade – live error &amp; anomaly leaderboard">
+      <mat-icon>whatshot</mat-icon>
+      <span>Hit Parade</span>
+    </a>
+
+    <!-- Agents ▸ Agents, Manage Agents -->
+    <button class="nav-link nav-link-queries" [matMenuTriggerFor]="agentsMenu">
+      <mat-icon>smart_toy</mat-icon>
+      <span>Agents</span>
+      <mat-icon class="dropdown-arrow">arrow_drop_down</mat-icon>
+    </button>
+    <mat-menu #agentsMenu="matMenu">
+      <a mat-menu-item routerLink="/agents" routerLinkActive="active">
+        <mat-icon>smart_toy</mat-icon>
+        <span>Agents</span>
+      </a>
+      <a mat-menu-item routerLink="/agents/manage" routerLinkActive="active">
+        <mat-icon>manage_accounts</mat-icon>
+        <span>Manage Agents</span>
+      </a>
+    </mat-menu>
+
+    <!-- Queries ▸ Loki, Prometheus, Tempo, OpenSearch -->
+    <button class="nav-link nav-link-queries" [matMenuTriggerFor]="queriesMenu">
+      <mat-icon>storage</mat-icon>
+      <span>Queries</span>
+      <mat-icon class="dropdown-arrow">arrow_drop_down</mat-icon>
+    </button>
+    <mat-menu #queriesMenu="matMenu">
+      <a mat-menu-item routerLink="/loki-queries" routerLinkActive="active">
+        <mat-icon>manage_search</mat-icon>
+        <span>Loki Queries</span>
+      </a>
+      <a mat-menu-item routerLink="/prometheus-queries" routerLinkActive="active">
+        <mat-icon>query_stats</mat-icon>
+        <span>Prometheus Queries</span>
+      </a>
+      <a mat-menu-item routerLink="/tempo-queries" routerLinkActive="active">
+        <mat-icon>timeline</mat-icon>
+        <span>Tempo Queries</span>
+      </a>
+      <a mat-menu-item routerLink="/opensearch-queries" routerLinkActive="active">
+        <mat-icon>search</mat-icon>
+        <span>OpenSearch Queries</span>
+      </a>
+    </mat-menu>
+
+    <a routerLink="/incident-search" routerLinkActive="active" class="nav-link" matTooltip="Incident Search – paste a description, LLM searches Loki history &amp; produces a report">
+      <mat-icon>manage_search</mat-icon>
+      <span>Incident</span>
+    </a>
+    <a routerLink="/orbit-output-search" routerLinkActive="active" class="nav-link" matTooltip="Orbit Output Search – search &amp; LLM-analyse logs produced by the Orbit Agent itself">
+      <mat-icon>satellite_alt</mat-icon>
+      <span>Orbit Logs</span>
+    </a>
+    <!-- LLM Requests link with pending (purple) and unread-done (green) badges -->
+    <a routerLink="/llm-requests" routerLinkActive="active" class="nav-link nav-link-llm"
+      [matTooltip]="llmPendingCount > 0 ? llmPendingCount + ' LLM task(s) running…' : llmUnreadCount > 0 ? llmUnreadCount + ' LLM result(s) ready!' : 'AI Tasks – background LLM analysis'">
+      <span class="nav-llm-icon-wrap">
+        <mat-icon>psychology</mat-icon>
+        <!-- Purple badge: tasks running -->
+        @if (llmPendingCount > 0) {
+          <span class="nav-llm-badge nav-llm-badge-pending">{{ llmPendingCount }}</span>
+        }
+        <!-- Green badge: tasks done, not yet read -->
+        @if (llmPendingCount === 0 && llmUnreadCount > 0) {
+          <span class="nav-llm-badge nav-llm-badge-done">{{ llmUnreadCount }}</span>
+        }
+      </span>
+      <span>AI Tasks</span>
+    </a>
+  </nav>
+
+  <span style="flex:1"></span>
+
+  <!-- ── Configuration dropdown ───────────────────────────────────────── -->
+  <button class="nav-link nav-link-queries" [matMenuTriggerFor]="configMenu">
+    <mat-icon>settings</mat-icon>
+    <span>Configuration</span>
+    <mat-icon class="dropdown-arrow">arrow_drop_down</mat-icon>
+  </button>
+  <mat-menu #configMenu="matMenu">
+    <a mat-menu-item routerLink="/monitoring-settings" routerLinkActive="active">
+      <mat-icon>timer</mat-icon>
+      <span>Poll Intervals</span>
+    </a>
+  </mat-menu>
+
+  <!-- ── User menu (always visible when Keycloak is configured) ──────── -->
+  @if (keycloakEnabled) {
+    <button class="nav-link nav-link-queries" [class.nav-link-user]="isLoggedIn" [matMenuTriggerFor]="userMenu">
+      <mat-icon>{{ isLoggedIn ? 'account_circle' : 'login' }}</mat-icon>
+      <span class="auth-username-text">{{ isLoggedIn ? authUsername : 'Login' }}</span>
+      <mat-icon class="dropdown-arrow">arrow_drop_down</mat-icon>
+    </button>
+    <mat-menu #userMenu="matMenu">
+      @if (isLoggedIn) {
+        <div class="user-menu-header" (click)="$event.stopPropagation()">
+          <mat-icon>account_circle</mat-icon>
+          <span>{{ authUsername }}</span>
+        </div>
+        <mat-divider></mat-divider>
+        <a mat-menu-item routerLink="/account/access-tokens">
+          <mat-icon>vpn_key</mat-icon>
+          <span>Access tokens</span>
+        </a>
+        <button mat-menu-item (click)="logout()">
+          <mat-icon>logout</mat-icon>
+          <span>Logout</span>
+        </button>
+      } @else {
+        <button mat-menu-item (click)="login()">
+          <mat-icon>login</mat-icon>
+          <span>Login</span>
+        </button>
+      }
+    </mat-menu>
+  }
+</mat-toolbar>
+
+<!-- ── Router Outlet ──────────────────────────────────────────────────── -->
+<router-outlet></router-outlet>

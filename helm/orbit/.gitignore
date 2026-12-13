@@ -1,0 +1,5 @@
+# No vendored sub-chart dependencies for orbit — this chart is self-contained.
+# If a sub-chart dependency is ever added, commit the .tgz + Chart.lock so
+# ArgoCD can `helm template` without network access.
+#   helm dependency update helm/orbit
+#   git add helm/orbit/charts/ helm/orbit/Chart.lock

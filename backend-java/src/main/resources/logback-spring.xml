@@ -1,0 +1,165 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Generated/modified by AI Kilo Code, used model gti-litellm/glm-5.3-flash -->
+<!--
+  Logback configuration — Ashlin TELEMETRY_STANDARDS.md compliant structured JSON logging.
+
+  The log line body written to stdout follows TELEMETRY_STANDARDS.md §"Logs"
+  (required identity fields, underscore label names, no legacy keys):
+  {
+    "timestamp":   "2026-04-30T08:00:00.000Z",
+    "level":       "INFO|WARN|ERROR|DEBUG",
+    "logger":      "sk.innovaite.orbit.xxx",
+    "thread":      "http-nio-8080-exec-1",
+    "message":     "Human-readable message",
+    "traceId":     "<from MDC — injected by OTel Micrometer bridge>",
+    "spanId":      "<from MDC>",
+    "project":     "orbit",
+    "service_namespace":        "orbit",
+    "service_name":             "orbit-backend",
+    "deployment_environment_name": "dev|staging|prod|local-dev",
+    "service_instance_id":      "<pod-uid>.<pod-name>",
+    "version":     "1.0.0",
+    "context": {
+      "requestId":     "<from MDC if set>",
+      "correlationId": "<from MDC if set>",
+      "userId":        "<from MDC if set>"
+    },
+    "error": {                      ← type/message/stacktrace are null when no throwable
+      "type":       "ExceptionClassName",
+      "message":    "Exception message",
+      "stacktrace": "truncated stack (max 8192 bytes)"
+    }
+  }
+
+  Encoder: LoggingEventCompositeJsonEncoder — explicit provider list, no @version,
+  no APP_* context-property leakage, nestedField for context{} and error{}.
+
+  traceId and spanId are populated automatically by the Micrometer tracing bridge (OTel SDK)
+  via MDC keys "traceId" and "spanId". No manual MDC.put() required for trace correlation.
+
+  The identity fields are the required Loki stream-label candidates: the Fluentd
+  pipeline promotes project, service_namespace, service_name and
+  deployment_environment_name into stream labels when present.
+
+  For LOCAL-DEV: logs go to stdout only (Fluentd is NOT collecting them from Docker stdout
+  when running outside Kubernetes). The AgentFlowLokiReporter handles direct Loki push for
+  agent-flow findings. Regular application logs reach Loki only via Fluentd (in-cluster).
+-->
+<configuration scan="true" scanPeriod="30 seconds">
+
+  <!-- ── Spring Boot profile-based activation ──────────────────────────────── -->
+  <springProperty scope="context" name="APP_PROJECT"     source="orbit.telemetry.project"      defaultValue="orbit"/>
+  <springProperty scope="context" name="APP_NAMESPACE"   source="orbit.telemetry.namespace"    defaultValue="orbit"/>
+  <springProperty scope="context" name="APP_SERVICE_NAME" source="orbit.telemetry.service-name" defaultValue="orbit-backend"/>
+  <springProperty scope="context" name="APP_ENVIRONMENT" source="orbit.telemetry.environment"  defaultValue="local-dev"/>
+  <springProperty scope="context" name="APP_INSTANCE_ID" source="orbit.telemetry.instance-id"  defaultValue="local.local"/>
+  <springProperty scope="context" name="APP_VERSION"     source="orbit.telemetry.service-version" defaultValue="bl-local_ui-local"/>
+
+  <!-- ── Structured JSON appender (stdout) ────────────────────────────────── -->
+  <appender name="JSON_STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <!--
+      LoggingEventCompositeJsonEncoder gives full explicit control over the JSON
+      schema — no @version, no APP_* context-property leakage, and allows
+      nestedField providers for context{} and error{}.
+    -->
+    <encoder class="net.logstash.logback.encoder.LoggingEventCompositeJsonEncoder">
+      <providers>
+
+        <!-- ── Core fields ──────────────────────────────────────────────── -->
+        <timestamp>
+          <fieldName>timestamp</fieldName>
+          <pattern>yyyy-MM-dd'T'HH:mm:ss.SSS'Z'</pattern>
+          <timeZone>UTC</timeZone>
+        </timestamp>
+        <logLevel>
+          <fieldName>level</fieldName>
+        </logLevel>
+        <loggerName>
+          <fieldName>logger</fieldName>
+          <shortenedLoggerNameLength>36</shortenedLoggerNameLength>
+        </loggerName>
+        <threadName>
+          <fieldName>thread</fieldName>
+        </threadName>
+        <message/>
+
+        <!-- ── Trace correlation — root level (required by Fluentd/Loki) ── -->
+        <mdc>
+          <includeMdcKeyName>traceId</includeMdcKeyName>
+          <includeMdcKeyName>spanId</includeMdcKeyName>
+        </mdc>
+
+        <!-- ── Service identity — standard underscore names, no legacy keys ── -->
+        <pattern>
+          <pattern>{"project":"${APP_PROJECT}","service_namespace":"${APP_NAMESPACE}","service_name":"${APP_SERVICE_NAME}","deployment_environment_name":"${APP_ENVIRONMENT}","service_instance_id":"${APP_INSTANCE_ID}","version":"${APP_VERSION}"}</pattern>
+        </pattern>
+
+        <!-- ── context{} — MDC application keys nested per schema ──────────
+             requestId, userId, correlationId are set manually where available.
+             When none are set the block emits "context": {} (empty object). -->
+        <nestedField>
+          <fieldName>context</fieldName>
+          <providers>
+            <mdc>
+              <includeMdcKeyName>requestId</includeMdcKeyName>
+              <includeMdcKeyName>userId</includeMdcKeyName>
+              <includeMdcKeyName>correlationId</includeMdcKeyName>
+            </mdc>
+          </providers>
+        </nestedField>
+
+        <!-- ── error{} — structured throwable (type, message, stacktrace) ───
+             Fields are null on events with no throwable (Option A — accepted). -->
+        <nestedField>
+          <fieldName>error</fieldName>
+          <providers>
+            <throwableClassName>
+              <fieldName>type</fieldName>
+              <useSimpleClassName>false</useSimpleClassName>
+            </throwableClassName>
+            <throwableMessage>
+              <fieldName>message</fieldName>
+            </throwableMessage>
+            <stackTrace>
+              <fieldName>stacktrace</fieldName>
+              <throwableConverter class="net.logstash.logback.stacktrace.ShortenedThrowableConverter">
+                <maxDepthPerCause>10</maxDepthPerCause>
+                <maxLength>8192</maxLength>
+                <shortenedClassNameLength>36</shortenedClassNameLength>
+                <exclude>sun\.reflect\..*</exclude>
+                <exclude>java\.lang\.reflect\..*</exclude>
+              </throwableConverter>
+            </stackTrace>
+          </providers>
+        </nestedField>
+
+      </providers>
+    </encoder>
+  </appender>
+
+  <!-- ── Async wrapper (non-blocking — avoids SSE thread stalls) ──────────── -->
+  <appender name="ASYNC_JSON" class="ch.qos.logback.classic.AsyncAppender">
+    <queueSize>512</queueSize>
+    <discardingThreshold>0</discardingThreshold>
+    <includeCallerData>false</includeCallerData>
+    <appender-ref ref="JSON_STDOUT"/>
+  </appender>
+
+  <!-- ── Log levels ────────────────────────────────────────────────────────── -->
+  <root level="INFO">
+    <appender-ref ref="ASYNC_JSON"/>
+  </root>
+
+  <logger name="sk.innovaite" level="DEBUG" additivity="false">
+    <appender-ref ref="ASYNC_JSON"/>
+  </logger>
+
+  <!-- Reduce noise from Spring internals -->
+  <logger name="org.springframework.web"           level="INFO"  additivity="false"><appender-ref ref="ASYNC_JSON"/></logger>
+  <logger name="org.springframework.security"      level="WARN"  additivity="false"><appender-ref ref="ASYNC_JSON"/></logger>
+  <logger name="org.springframework.jdbc"          level="WARN"  additivity="false"><appender-ref ref="ASYNC_JSON"/></logger>
+  <logger name="com.zaxxer.hikari"                 level="WARN"  additivity="false"><appender-ref ref="ASYNC_JSON"/></logger>
+  <logger name="io.opentelemetry"                  level="WARN"  additivity="false"><appender-ref ref="ASYNC_JSON"/></logger>
+  <logger name="io.micrometer"                     level="WARN"  additivity="false"><appender-ref ref="ASYNC_JSON"/></logger>
+
+</configuration>
